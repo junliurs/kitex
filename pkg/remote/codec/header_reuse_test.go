@@ -3,108 +3,100 @@ package codec
 import (
 	"context"
 	"encoding/binary"
-	"errors"
+	"reflect"
+	"strconv"
 	"testing"
 
 	"github.com/cloudwego/gopkg/protocol/ttheader"
+
 	"github.com/cloudwego/kitex/pkg/remote"
 )
 
-func reuseHeaderWire(t *testing.T) []byte {
+func pooledHeaderFrame(t *testing.T) []byte {
 	t.Helper()
-	out := remote.NewWriterBuffer(128)
-	defer out.Release(nil)
-	length, err := ttheader.Encode(context.Background(), ttheader.EncodeParam{
-		IntInfo: map[uint16]string{60000: "iv"},
-		StrInfo: map[string]string{"sk": "sv"},
-	}, out)
+	frame, err := ttheader.EncodeToBytes(context.Background(), ttheader.EncodeParam{
+		ProtocolID: ttheader.ProtocolIDThriftBinary,
+		IntInfo:    map[uint16]string{3: "caller", 9: "method"},
+		StrInfo:    map[string]string{"header": "value", ttheader.GDPRToken: "token"},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	wire, err := out.Bytes()
-	if err != nil {
-		t.Fatal(err)
-	}
-	binary.BigEndian.PutUint32(length, uint32(len(wire)-4+mockPayloadLen))
-	return append([]byte(nil), wire...)
+	binary.BigEndian.PutUint32(frame[:4], uint32(len(frame)-4))
+	return frame
 }
 
-func TestTTHeaderReuseAndMerge(t *testing.T) {
-	for _, populated := range []bool{false, true} {
-		_, msg := initServerRecvMsg(context.Background())
-		ints, strs := msg.TransInfo().TransIntInfo(), msg.TransInfo().TransStrInfo()
-		if populated {
-			ints[50000], ints[60000] = "keep", "old"
-			strs["keep"], strs["sk"] = "keep", "old"
-		}
-		in := remote.NewReaderBuffer(reuseHeaderWire(t))
-		err := ttHeaderCodec.decode(context.Background(), msg, in)
-		in.Release(nil)
-		if err != nil {
+func pooledHeaderDecode(ctx context.Context, msg remote.Message, frame []byte) error {
+	in := remote.NewReaderBuffer(frame)
+	err := ttHeaderCodec.decode(ctx, msg, in)
+	_ = in.Release(err)
+	return err
+}
+
+func TestTTHeaderDecodeRetainsPooledMaps(t *testing.T) {
+	frame := pooledHeaderFrame(t)
+	ctx, msg := initServerRecvMsg(context.Background())
+	defer remote.RecycleMessage(msg)
+	ints, strs := msg.TransInfo().TransIntInfo(), msg.TransInfo().TransStrInfo()
+	for round := 0; round < 3; round++ {
+		if err := pooledHeaderDecode(ctx, msg, frame); err != nil {
 			t.Fatal(err)
 		}
-		if ints[60000] != "iv" || strs["sk"] != "sv" {
-			t.Fatal("decode replaced the existing map or lost decoded values")
+		if ints[3] != "caller" || ints[9] != "method" || strs["header"] != "value" || strs[ttheader.GDPRToken] != "token" {
+			t.Fatalf("round %d: decode replaced the pooled maps", round)
 		}
-		if populated && (ints[50000] != "keep" || strs["keep"] != "keep") {
-			t.Fatal("decode lost preexisting headers")
+		for i := 0; i < 64; i++ {
+			ints[uint16(1000+i)] = "mesh-value"
+			strs["mesh-"+strconv.Itoa(i)] = "mesh-value"
 		}
-		remote.RecycleMessage(msg)
+		if msg.TransInfo().TransIntInfo()[1000] != "mesh-value" || msg.TransInfo().TransStrInfo()["mesh-0"] != "mesh-value" {
+			t.Fatal("decoded maps no longer share pooled storage")
+		}
+		for key := range ints {
+			delete(ints, key)
+		}
+		for key := range strs {
+			delete(strs, key)
+		}
 	}
 }
 
-type rejectingHeaderEvent struct{ err error }
-
-func (h rejectingHeaderEvent) OnMessageEvent(context.Context, remote.Message, remote.MessageEvent, remote.WireInfo) error {
-	return h.err
-}
-
-func TestTTHeaderReuseRollback(t *testing.T) {
-	for _, rejectEvent := range []bool{false, true} {
-		ctx := context.Background()
-		wire := reuseHeaderWire(t)
-		if rejectEvent {
-			ctx = context.WithValue(ctx, remote.TransportContextKey{}, rejectingHeaderEvent{errors.New("reject header")})
-		} else {
-			// The two valid fields occupy 22 bytes plus two padding bytes.
-			// An invalid final info ID fails after both maps were populated.
-			wire[len(wire)-1] = 255
-		}
-		_, msg := initServerRecvMsg(ctx)
+func TestTTHeaderDecodePooledMapErrorRecovery(t *testing.T) {
+	valid := pooledHeaderFrame(t)
+	unknown := append(append([]byte(nil), valid...), 255, 0, 0, 0)
+	binary.BigEndian.PutUint32(unknown[:4], uint32(len(unknown)-4))
+	binary.BigEndian.PutUint16(unknown[12:14], uint16((len(unknown)-ttheader.TTHeaderMetaSize)/4))
+	for _, nonempty := range []bool{false, true} {
+		ctx, msg := initServerRecvMsg(context.Background())
 		ints, strs := msg.TransInfo().TransIntInfo(), msg.TransInfo().TransStrInfo()
-		in := remote.NewReaderBuffer(wire)
-		err := ttHeaderCodec.decode(ctx, msg, in)
-		in.Release(nil)
-		if err == nil || len(ints) != 0 || len(strs) != 0 {
-			t.Fatalf("failed decode retained headers: err=%v ints=%v strs=%v", err, ints, strs)
+		if nonempty {
+			ints[3], ints[60000] = "original", "keep-int"
+			strs["header"], strs["keep"] = "original", "keep-string"
+		}
+		wantInts, wantStrs := make(map[uint16]string), make(map[string]string)
+		for k, v := range ints {
+			wantInts[k] = v
+		}
+		for k, v := range strs {
+			wantStrs[k] = v
+		}
+		for _, malformed := range [][]byte{valid[:13], valid[:len(valid)-1], unknown} {
+			if err := pooledHeaderDecode(ctx, msg, malformed); err == nil {
+				t.Fatal("malformed header succeeded")
+			}
+			if !reflect.DeepEqual(msg.TransInfo().TransIntInfo(), wantInts) || !reflect.DeepEqual(msg.TransInfo().TransStrInfo(), wantStrs) {
+				t.Fatal("failed decode published partial headers")
+			}
+		}
+		if err := pooledHeaderDecode(ctx, msg, valid); err != nil {
+			t.Fatal(err)
+		}
+		if ints[3] != "caller" || strs["header"] != "value" || strs[ttheader.GDPRToken] != "token" {
+			t.Fatal("successful decode after failure lost map contents")
+		}
+		if nonempty && (ints[60000] != "keep-int" || strs["keep"] != "keep-string") {
+			t.Fatal("successful decode discarded existing unique keys")
 		}
 		remote.RecycleMessage(msg)
-	}
-}
-
-type nilHeaderMaps struct{ remote.TransInfo }
-
-func (nilHeaderMaps) TransIntInfo() map[uint16]string { return nil }
-func (nilHeaderMaps) TransStrInfo() map[string]string { return nil }
-
-type nilHeaderMessage struct {
-	remote.Message
-	info remote.TransInfo
-}
-
-func (m nilHeaderMessage) TransInfo() remote.TransInfo { return m.info }
-
-func TestTTHeaderReuseNilMaps(t *testing.T) {
-	_, msg := initServerRecvMsg(context.Background())
-	defer remote.RecycleMessage(msg)
-	info := msg.TransInfo()
-	wrapped := nilHeaderMessage{Message: msg, info: nilHeaderMaps{info}}
-	in := remote.NewReaderBuffer(reuseHeaderWire(t))
-	defer in.Release(nil)
-	if err := ttHeaderCodec.decode(context.Background(), wrapped, in); err != nil {
-		t.Fatal(err)
-	}
-	if info.TransIntInfo()[60000] != "iv" || info.TransStrInfo()["sk"] != "sv" {
-		t.Fatal("nil map fallback lost decoded fields")
 	}
 }

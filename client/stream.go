@@ -50,6 +50,9 @@ type Streaming interface {
 
 // Stream implements the Streaming interface
 func (kc *kClient) Stream(ctx context.Context, method string, request, response interface{}) error {
+	if kc.opt.RemoteOpt.UnaryLifecycle != nil {
+		return remote.ErrUnaryLifecycleProtocol
+	}
 	if !kc.inited {
 		panic("client not initialized")
 	}
@@ -114,6 +117,9 @@ func (kc *kClient) Stream(ctx context.Context, method string, request, response 
 
 // StreamX implements the Streaming interface
 func (kc *kClient) StreamX(ctx context.Context, method string) (streaming.ClientStream, error) {
+	if kc.opt.RemoteOpt.UnaryLifecycle != nil {
+		return nil, remote.ErrUnaryLifecycleProtocol
+	}
 	if !kc.inited {
 		panic("client not initialized")
 	}
@@ -160,7 +166,7 @@ func (kc *kClient) StreamX(ctx context.Context, method string) (streaming.Client
 	return cs, err
 }
 
-func (kc *kClient) invokeStreamingEndpoint() (endpoint.Endpoint, remote.ClientTransHandler, error) {
+func (kc *kClient) invokeStreamingEndpoint() (endpoint.Endpoint, error) {
 	var handler remote.ClientTransHandler
 	var err error
 	if kc.opt.RemoteOpt.GRPCStreamingCliHandlerFactory != nil {
@@ -169,7 +175,7 @@ func (kc *kClient) invokeStreamingEndpoint() (endpoint.Endpoint, remote.ClientTr
 		handler, err = kc.opt.RemoteOpt.CliHandlerFactory.NewTransHandler(kc.opt.RemoteOpt)
 	}
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	// recvEP and sendEP are the endpoints for the new stream interface,
@@ -194,7 +200,7 @@ func (kc *kClient) invokeStreamingEndpoint() (endpoint.Endpoint, remote.ClientTr
 		rresp.ClientStream = clientStream
 		rresp.Stream = clientStream.GetGRPCStream()
 		return
-	}, handler, nil
+	}, nil
 }
 
 const (

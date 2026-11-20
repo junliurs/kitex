@@ -17,6 +17,7 @@
 package client
 
 import (
+	"github.com/cloudwego/kitex/pkg/remote"
 	"context"
 	"fmt"
 	"runtime/debug"
@@ -279,9 +280,66 @@ type timeoutContext struct {
 	dl time.Time
 	ch chan struct{}
 
-	mu        sync.Mutex
-	err       error // Protected by mu.
-	callbacks *timeoutAfterFunc
+	mu  sync.Mutex
+	err error
+}
+
+// runWithoutWorker executes ep on the calling goroutine and enforces the
+// deadline with a timer that cancels the attempt context, instead of handing
+// the task to a timeout worker. The attempt context already carries the
+// deadline; timeout, parent cancellation and panic keep the RunTask
+// contract: when the deadline or the parent context fires, the returned
+// error equals the returned context's Err(), so callers can map it to
+// ErrRPCTimeout exactly as they do for pooled tasks.
+func runWithoutWorker(ctx context.Context, actx *remote.AttemptContext,
+	req, resp any, ep endpoint.Endpoint,
+) (context.Context, error) {
+	tc := actx
+	tc.Init()
+	defer tc.Cancel(context.Canceled)
+	if dl, ok := tc.Deadline(); ok {
+		d := time.Until(dl)
+		if d <= 0 {
+			tc.Cancel(context.DeadlineExceeded)
+			return tc, tc.Err()
+		}
+		tm := time.AfterFunc(d, func() { tc.Cancel(context.DeadlineExceeded) })
+		defer tm.Stop()
+	}
+	if parent := tc.Context; parent.Done() != nil {
+		cancelParent := context.AfterFunc(parent, func() { tc.Cancel(parent.Err()) })
+		defer cancelParent()
+	}
+	err := func() (err error) {
+		defer func() {
+			if panicInfo := recover(); panicInfo != nil {
+				ri := rpcinfo.GetRPCInfo(tc)
+				if ri != nil {
+					err = rpcinfo.ClientPanicToErr(tc, panicInfo, ri, true)
+				} else {
+					err = fmt.Errorf("KITEX: panic without rpcinfo, error=%v\nstack=%s",
+						panicInfo, debug.Stack())
+				}
+			}
+		}()
+		if profiler.IsEnabled(tc) {
+			profiler.Tag(tc)
+			err = ep(ctx, req, resp)
+			profiler.Untag(tc)
+		} else {
+			err = ep(tc, req, resp)
+		}
+		return err
+	}()
+	if err != nil {
+		if canceled := tc.Err(); canceled != nil {
+			// The deadline or parent context fired mid-call; mirror the pooled
+			// path, which reports the context error rather than the read failure.
+			return tc, canceled
+		}
+		return tc, err
+	}
+	return tc, tc.Err()
 }
 
 func newTimeoutContext(ctx context.Context, timeout time.Duration) *timeoutContext {
@@ -319,68 +377,10 @@ func (p *timeoutContext) Err() error {
 }
 
 func (p *timeoutContext) Cancel(err error) {
-	var callbacks *timeoutAfterFunc
 	p.mu.Lock()
 	if err != nil && p.err == nil {
 		p.err = err
 		close(p.ch)
-		callbacks, p.callbacks = p.callbacks, nil
-		for f := callbacks; f != nil; f = f.next {
-			f.pending = false
-		}
 	}
 	p.mu.Unlock()
-	for f := callbacks; f != nil; {
-		next, callback := f.next, f.callback
-		f.next, f.prev, f.callback = nil, nil, nil
-		go callback()
-		f = next
-	}
-}
-
-type timeoutAfterFunc struct {
-	parent     *timeoutContext
-	prev, next *timeoutAfterFunc
-	callback   func()
-	pending    bool // Protected by parent.mu; false once stopped or dispatched.
-}
-
-// AfterFunc implements the callback hook recognized by context.AfterFunc.
-// Registration and stop need no watcher goroutine. Cancellation still runs each
-// callback asynchronously, and a successful stop prevents it from starting.
-func (p *timeoutContext) AfterFunc(callback func()) func() bool {
-	f := &timeoutAfterFunc{parent: p}
-	p.mu.Lock()
-	if p.err != nil || p.Context.Err() != nil {
-		p.mu.Unlock()
-		go callback()
-		return f.stop
-	}
-	f.pending, f.callback, f.next = true, callback, p.callbacks
-	if f.next != nil {
-		f.next.prev = f
-	}
-	p.callbacks = f
-	p.mu.Unlock()
-	return f.stop
-}
-
-func (f *timeoutAfterFunc) stop() bool {
-	p := f.parent
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if !f.pending {
-		return false
-	}
-	f.pending = false
-	if f.prev != nil {
-		f.prev.next = f.next
-	} else {
-		p.callbacks = f.next
-	}
-	if f.next != nil {
-		f.next.prev = f.prev
-	}
-	f.prev, f.next, f.callback = nil, nil, nil
-	return true
 }

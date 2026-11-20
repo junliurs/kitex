@@ -81,13 +81,11 @@ const (
 type ttHeader struct{}
 
 func (t ttHeader) encode(ctx context.Context, message remote.Message, out remote.ByteBuffer) (totalLenField []byte, err error) {
-	tm := message.TransInfo()
-	if totalLenField, err = ttheader.Encode(ctx, ttheader.EncodeParam{
+	headers := remote.AccessHeaders(message.TransInfo())
+	if totalLenField, err = headers.EncodeTTHeader(ctx, ttheader.EncodeParam{
 		Flags:      getFlags(message),
 		SeqID:      message.RPCInfo().Invocation().SeqID(),
 		ProtocolID: getProtocolID(message.RPCInfo().Config().PayloadCodec()),
-		IntInfo:    tm.TransIntInfo(),
-		StrInfo:    tm.TransStrInfo(),
 	}, out); err != nil {
 		return nil, perrors.NewProtocolError(err)
 	}
@@ -95,33 +93,17 @@ func (t ttHeader) encode(ctx context.Context, message remote.Message, out remote
 }
 
 func (t ttHeader) decode(ctx context.Context, message remote.Message, in remote.ByteBuffer) (err error) {
-	var param ttheader.DecodeParam
-	tm := message.TransInfo()
-	ints, strs := tm.TransIntInfo(), tm.TransStrInfo()
-	reuse := len(ints) == 0 && len(strs) == 0
-	if reuse {
-		// Reuse the Message's empty maps. Roll back partial writes if either
-		// the wire decoder or the Header event rejects the message.
-		defer func() {
-			if err != nil {
-				for key := range ints {
-					delete(ints, key)
-				}
-				for key := range strs {
-					delete(strs, key)
-				}
-			}
-		}()
-		param, err = ttheader.DecodeInto(ctx, in, ints, strs)
-	} else {
-		param, err = ttheader.Decode(ctx, in)
-	}
+	remote.PreparePrimaryHeaders(ctx, message, message.RPCRole() == remote.Client)
+	param, err := remote.AccessHeaders(message.TransInfo()).DecodeTTHeader(ctx, in)
 	if err != nil {
 		return perrors.NewProtocolError(err)
 	}
-	if h := remote.MessageEventHandlerFromContext(ctx); h != nil {
-		if err = h.OnMessageEvent(ctx, message, remote.MessageDecodeHeader, remote.WireInfo{SeqID: param.SeqID, ProtocolID: uint16(param.ProtocolID), Flags: uint16(param.Flags)}); err != nil {
-			return err
+	if call := remote.UnaryCallFromContext(ctx); call != nil {
+		wire := remote.UnaryWire{SeqID: param.SeqID, ProtocolID: uint16(param.ProtocolID), Flags: uint16(param.Flags)}
+		if message.RPCRole() == remote.Server {
+			call.RequestWire = wire
+		} else {
+			call.ResponseWire = wire
 		}
 	}
 	setFlags(param.Flags, message)
@@ -129,12 +111,6 @@ func (t ttHeader) decode(ctx context.Context, message remote.Message, in remote.
 		klog.Warnf("the seqID in TTHeader check failed, error=%s", err.Error())
 		// some framework doesn't write correct seqID in TTheader, to ignore err only check it in payload
 		// print log to push the downstream framework to refine it.
-	}
-	if !reuse || ints == nil {
-		tm.PutTransIntInfo(param.IntInfo)
-	}
-	if !reuse || strs == nil {
-		tm.PutTransStrInfo(param.StrInfo)
 	}
 	fillBasicInfoOfTTHeader(message)
 	message.SetPayloadLen(param.PayloadLen)
@@ -245,25 +221,26 @@ func (m meshHeader) decode(ctx context.Context, message remote.Message, in remot
 // but metahandlers are executed after payloadDecode, we don't know from_info when error happen in payloadDecode.
 // So 'fillBasicInfoOfTTHeader' is just for getting more info to output log when decode error happen.
 func fillBasicInfoOfTTHeader(msg remote.Message) {
+	headers := remote.AccessHeaders(msg.TransInfo())
 	if msg.RPCRole() == remote.Server {
 		fi := rpcinfo.AsMutableEndpointInfo(msg.RPCInfo().From())
 		if fi != nil {
-			if v := msg.TransInfo().TransStrInfo()[transmeta.HeaderTransRemoteAddr]; v != "" {
+			if v := headers.String(transmeta.HeaderTransRemoteAddr); v != "" {
 				fi.SetAddress(utils.NewNetAddr("tcp", v))
 			}
-			if v := msg.TransInfo().TransIntInfo()[transmeta.FromService]; v != "" {
+			if v := headers.Int(transmeta.FromService); v != "" {
 				fi.SetServiceName(v)
 			}
 		}
 		if ink, ok := msg.RPCInfo().Invocation().(rpcinfo.InvocationSetter); ok {
-			if svcName, ok := msg.TransInfo().TransStrInfo()[transmeta.HeaderIDLServiceName]; ok {
+			if svcName, ok := headers.StringValue(transmeta.HeaderIDLServiceName); ok {
 				ink.SetServiceName(svcName)
 			}
 		}
 	} else {
 		ti := remoteinfo.AsRemoteInfo(msg.RPCInfo().To())
 		if ti != nil {
-			if v := msg.TransInfo().TransStrInfo()[transmeta.HeaderTransRemoteAddr]; v != "" {
+			if v := headers.String(transmeta.HeaderTransRemoteAddr); v != "" {
 				ti.SetRemoteAddr(utils.NewNetAddr("tcp", v))
 			}
 		}

@@ -1,0 +1,142 @@
+package remote
+
+import (
+	"context"
+	"encoding/binary"
+	"fmt"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/cloudwego/gopkg/bufiox"
+	"github.com/cloudwego/gopkg/protocol/ttheader"
+)
+
+func TestSharedFieldsRoundTripAndOwnership(t *testing.T) {
+	for _, response := range []bool{false, true} {
+		ti := newTransInfo().(*transInfo)
+		h := AccessHeaders(ti)
+		if !h.EnableSharedFields(response) || ti.store != nil || h.View() != nil {
+			t.Fatal("shared mode allocated the old HeaderStore/view")
+		}
+		ints := map[uint16]string{3: "caller", 9: "Echo", 65535: "extension"}
+		strs := map[string]string{"opaque": "binary\x00value", ttheader.GDPRToken: "token"}
+		wire := primaryTestWire(t, ints, strs)
+		if _, err := h.DecodeTTHeader(context.Background(), bufiox.NewBytesReader(wire)); err != nil {
+			t.Fatal(err)
+		}
+		// Reader storage and future message blocks can be reused independently.
+		for i := range wire {
+			wire[i] = 0xff
+		}
+		saved := h.Int(3)
+		h.SetInt(3, "new-caller")
+		h.DeleteInt(9)
+		h.SetInt(11, "")
+		h.SetString("added", "extra")
+		ints[3] = "new-caller"
+		delete(ints, 9)
+		ints[11] = ""
+		strs["added"] = "extra"
+		var out []byte
+		w := bufiox.NewBytesWriter(&out)
+		size, err := h.EncodeTTHeader(context.Background(), ttheader.EncodeParam{}, w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = w.Flush(); err != nil {
+			t.Fatal(err)
+		}
+		binary.BigEndian.PutUint32(size, uint32(len(out)-4))
+		decoded, err := ttheader.Decode(context.Background(), bufiox.NewBytesReader(out))
+		if err != nil || !reflect.DeepEqual(decoded.IntInfo, ints) || !reflect.DeepEqual(decoded.StrInfo, strs) {
+			t.Fatalf("wire mismatch: %v %+v", err, decoded)
+		}
+		a, b := h.LegacyMaps()
+		if !reflect.DeepEqual(a, ints) || !reflect.DeepEqual(b, strs) {
+			t.Fatal("materialized maps differ")
+		}
+		ti.zero()
+		h.EnableSharedFields(response)
+		h.SetString("reuse", strings.Repeat("z", 8192))
+		if saved != "caller" {
+			t.Fatal("saved Go string changed after recycle")
+		}
+	}
+}
+
+func TestSharedFieldsReadsNativeWrites(t *testing.T) {
+	ti := newTransInfo().(*transInfo)
+	h := AccessHeaders(ti)
+	h.EnableSharedFields(false)
+	h.SetInt(6, "default")
+	data, _ := h.NativeBlock()
+	index := binary.LittleEndian.Uint16(data[headerBlockSlots+12:])
+	entry := data[len(data)-int(index)*headerBlockEntrySize:]
+	end := binary.LittleEndian.Uint32(data[8:])
+	copy(data[end:], "gray")
+	binary.LittleEndian.PutUint32(entry[16:], end)
+	binary.LittleEndian.PutUint32(entry[20:], 4)
+	binary.LittleEndian.PutUint32(data[8:], end+4)
+	if got := h.Int(6); got != "gray" {
+		t.Fatalf("Native change invisible: %q", got)
+	}
+	h.SetInt(9, "AfterNative")
+	if got := h.Int(6); got != "gray" {
+		t.Fatal("Go write discarded Native change")
+	}
+	h.DeleteInt(6)
+	if _, ok := h.IntValue(6); ok {
+		t.Fatal("deletion invisible")
+	}
+}
+
+func TestSharedFieldsBatchAppend(t *testing.T) {
+	ti := newTransInfo().(*transInfo)
+	h := AccessHeaders(ti)
+	h.EnableSharedFields(false)
+	values := make(map[string]string, 128)
+	for i := 0; i < 128; i++ {
+		values[fmt.Sprintf("bench-extra-%03d", i)] = "value"
+	}
+	if !h.MergeStringNew(values) {
+		t.Fatal("batch append failed")
+	}
+	for key, want := range values {
+		if got, ok := h.StringValue(key); !ok || got != want {
+			t.Fatalf("dynamic key %q: %q %v", key, got, ok)
+		}
+	}
+	h.SetString("bench-extra-000", "updated")
+	if got, _ := h.StringValue("bench-extra-000"); got != "updated" {
+		t.Fatalf("update after batch: %q", got)
+	}
+	h.DeleteString("bench-extra-001")
+	if _, ok := h.StringValue("bench-extra-001"); ok {
+		t.Fatal("delete after batch failed")
+	}
+	ti.zero()
+	h.EnableSharedFields(false)
+	h.SetString("bench-extra-000", "again")
+	if got, ok := h.StringValue("bench-extra-000"); !ok || got != "again" {
+		t.Fatalf("after reset: %q %v", got, ok)
+	}
+}
+
+func TestSharedFieldsAppendStringPairs(t *testing.T) {
+	ti := newTransInfo().(*transInfo)
+	h := AccessHeaders(ti)
+	h.EnableSharedFields(false)
+	pairs := make([]HeaderPair, 128)
+	for i := range pairs {
+		pairs[i] = HeaderPair{Key: fmt.Sprintf("bench-extra-%03d", i), Value: "value"}
+	}
+	if !h.AppendStringPairs(pairs) {
+		t.Fatal("batch append failed")
+	}
+	for _, pair := range pairs {
+		if got, ok := h.StringValue(pair.Key); !ok || got != pair.Value {
+			t.Fatalf("dynamic key %q: %q %v", pair.Key, got, ok)
+		}
+	}
+}
