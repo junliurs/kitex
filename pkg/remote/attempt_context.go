@@ -22,6 +22,14 @@ type AttemptContext struct {
 	err error
 }
 
+// skipNetpollReadTimeoutKey marks an attempt whose deadline already bounds the
+// response wait. The client transport can then skip the redundant netpoll read
+// timer, which would otherwise create and arm a second timer for the same RPC.
+type skipNetpollReadTimeoutKey struct{}
+
+// SkipNetpollReadTimeoutKey is the context key queried by the client transport.
+var SkipNetpollReadTimeoutKey = skipNetpollReadTimeoutKey{}
+
 // NewAttemptContext wraps the parent context for one attempt. timeout of 0
 // means no local deadline beyond the parent's.
 func NewAttemptContext(ctx context.Context, call *UnaryCall, timeout time.Duration) *AttemptContext {
@@ -96,6 +104,12 @@ func (a *AttemptContext) Cancel(err error) {
 // Value implements context.Context: the attempt's UnaryCall first, then the
 // parent chain.
 func (a *AttemptContext) Value(key any) any {
+	if key == SkipNetpollReadTimeoutKey {
+		if !a.dl.IsZero() {
+			return true
+		}
+		return nil
+	}
 	if a.call != nil {
 		if _, ok := key.(unaryCallKey); ok {
 			return a.call

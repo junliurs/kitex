@@ -409,8 +409,12 @@ func (kc *kClient) Call(ctx context.Context, method string, request, response in
 		kc.opt.InitRetryContainer()
 	}
 
-	// Add necessary keys to context for isolation between kitex client method calls
-	ctx = retry.PrepareRetryContext(ctx)
+	// Add necessary keys to context for isolation between kitex client method calls.
+	// Only the retry container reads these keys; without a container the extra
+	// context wrapper is pure overhead on the default path.
+	if kc.opt.UnaryOptions.RetryContainer != nil {
+		ctx = retry.PrepareRetryContext(ctx)
+	}
 
 	if mi := ri.Invocation().MethodInfo(); mi == nil {
 		err = kerrors.ErrNonExistentMethod(kc.svcInfo.ServiceName, method)
