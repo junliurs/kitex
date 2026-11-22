@@ -27,7 +27,6 @@ func (kc *kClient) unaryLifecycleEndpoint(pipe remote.ClientTransHandler) (endpo
 	}
 	prepare := func(ctx context.Context, call *remote.UnaryCall) (context.Context, error) {
 		var err error
-		remote.PreparePrimaryHeaders(ctx, call.Request, false)
 		for _, h := range kc.opt.MetaHandlers {
 			ctx, err = h.WriteMeta(ctx, call.Request)
 			if err != nil {
@@ -55,6 +54,9 @@ func (kc *kClient) unaryLifecycleEndpoint(pipe remote.ClientTransHandler) (endpo
 				err = rpcinfo.ClientPanicToErr(ctx, p, ri, false)
 				call.FailureStage = stage
 			}
+			if err != nil && call.FailureStage == remote.UnaryFailureNone {
+				call.FailureStage = stage
+			}
 			err = call.FinishClient(ctx, err)
 			if cli != nil {
 				cli.Recycle()
@@ -63,18 +65,22 @@ func (kc *kClient) unaryLifecycleEndpoint(pipe remote.ClientTransHandler) (endpo
 			remote.RecycleMessage(call.Response)
 			call.Recycle()
 		}()
-		if ctx.Err() != nil {
-			call.FailureStage = remote.UnaryFailurePrepare
-			return ctx.Err()
+		if attempt := call.Attempt; attempt != nil {
+			if err = attempt.Err(); err != nil {
+				call.FailureStage = remote.UnaryFailurePrepare
+				return err
+			}
 		}
 		if !call.MetaPrepared {
 			ctx, err = prepare(ctx, call)
 			if err != nil {
 				return err
 			}
-			if err = ctx.Err(); err != nil {
-				call.FailureStage = remote.UnaryFailurePrepare
-				return err
+			if attempt := call.Attempt; attempt != nil {
+				if err = attempt.Err(); err != nil {
+					call.FailureStage = remote.UnaryFailurePrepare
+					return err
+				}
 			}
 			if timeout := ri.Config().RPCTimeout(); timeout > 0 && time.Since(call.Begin) >= timeout {
 				call.FailureStage = remote.UnaryFailurePrepare
@@ -84,6 +90,14 @@ func (kc *kClient) unaryLifecycleEndpoint(pipe remote.ClientTransHandler) (endpo
 		cli, err = remotecli.NewClient(ctx, ri, pipe, kc.opt.RemoteOpt)
 		if err != nil {
 			return err
+		}
+		if actx := call.Attempt; actx != nil && call.Conn != nil && actx.Context.Done() != nil {
+			// Only an upper-level cancel needs the hook. A bare Background
+			// context has no Done channel; the attempt timer is already
+			// covered by the netpoll read timeout, so skip the hook cost.
+			// Capture the connection, not the pooled UnaryCall, so a late
+			// cancel cannot touch a recycled call.
+			actx.SetCancelConn(call.Conn)
 		}
 		stage = remote.UnaryFailureSend
 		if err = cli.Send(ctx, ri, call.Request); err != nil {
@@ -99,6 +113,7 @@ func (kc *kClient) unaryLifecycleEndpoint(pipe remote.ClientTransHandler) (endpo
 		}
 		call := remote.NewUnaryCall(kc.opt.RemoteOpt.UnaryLifecycle)
 		actx := remote.NewAttemptContext(ctx, call, 0)
+		defer actx.Close()
 		ctx = actx
 		call.Request = remote.NewMessage(request, ri, remote.Call, remote.Client)
 		call.Response = remote.NewMessage(response, ri, remote.Reply, remote.Client)

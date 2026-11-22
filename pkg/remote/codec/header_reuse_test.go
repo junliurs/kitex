@@ -1,3 +1,5 @@
+//go:build !proxyless
+
 package codec
 
 import (

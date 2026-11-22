@@ -171,7 +171,7 @@ type unaryMeta struct {
 
 func (m *unaryMeta) WriteMeta(ctx context.Context, msg remote.Message) (context.Context, error) {
 	m.writes.Add(1)
-	msg.TransInfo().TransStrInfo()["phase"] = "metadata"
+	remote.AccessHeaders(msg.TransInfo()).SetString("phase", "metadata")
 	return ctx, m.writeErr
 }
 func (m *unaryMeta) ReadMeta(ctx context.Context, msg remote.Message) (context.Context, error) {
@@ -188,13 +188,13 @@ func TestUnaryLifecycleNetwork(t *testing.T) {
 	sp := &countingPayload{PayloadCodec: thriftcodec.NewThriftCodec()}
 	cm, sm := new(unaryMeta), new(unaryMeta)
 	sm.read = func(m remote.Message) error {
-		if m.TransInfo().TransStrInfo()["phase"] != "server-begin" {
+		if remote.AccessHeaders(m.TransInfo()).String("phase") != "server-begin" {
 			return errors.New("begin delta was not applied before ReadMeta")
 		}
 		return nil
 	}
 	cm.read = func(m remote.Message) error {
-		if m.TransInfo().TransStrInfo()["phase"] != "client-finish" {
+		if remote.AccessHeaders(m.TransInfo()).String("phase") != "client-finish" {
 			return errors.New("finish delta was not applied before ReadMeta")
 		}
 		return nil
@@ -205,10 +205,10 @@ func TestUnaryLifecycleNetwork(t *testing.T) {
 			if c.RequestWire.MessageType != uint32(remote.Call) || !c.RequestWire.Framed || c.Request.PayloadLen() <= len(payload) {
 				return errors.New("request wire information unavailable")
 			}
-			if c.Request.TransInfo().TransStrInfo()["phase"] != "client-prepare" {
+			if remote.AccessHeaders(c.Request.TransInfo()).String("phase") != "client-prepare" {
 				return errors.New("request delta overwritten")
 			}
-			c.Request.TransInfo().TransStrInfo()["phase"] = "server-begin"
+			remote.AccessHeaders(c.Request.TransInfo()).SetString("phase", "server-begin")
 			return nil
 		},
 		response: func(ctx context.Context, c *remote.UnaryCall) error {
@@ -216,7 +216,7 @@ func TestUnaryLifecycleNetwork(t *testing.T) {
 			if sp.writes.Load() != n-1 || c.Response.PayloadLen() != 0 || c.ResponseWire.MessageType != uint32(remote.Reply) {
 				return errors.New("response encoded before header processing")
 			}
-			c.Response.TransInfo().TransStrInfo()["phase"] = "server-response"
+			remote.AccessHeaders(c.Response.TransInfo()).SetString("phase", "server-response")
 			return nil
 		},
 		complete: func(ctx context.Context, c *remote.UnaryCall) error {
@@ -240,7 +240,7 @@ func TestUnaryLifecycleNetwork(t *testing.T) {
 			if cp.writes.Load() != n-1 || c.Request.PayloadLen() != 0 || c.RequestWire.MessageType != uint32(remote.Call) {
 				return errors.New("request encoded before header processing")
 			}
-			c.Request.TransInfo().TransStrInfo()["phase"] = "client-prepare"
+			remote.AccessHeaders(c.Request.TransInfo()).SetString("phase", "client-prepare")
 			return nil
 		},
 		finish: func(ctx context.Context, c *remote.UnaryCall) error {
@@ -254,10 +254,10 @@ func TestUnaryLifecycleNetwork(t *testing.T) {
 			if c.ResponseWire.MessageType != uint32(remote.Reply) || c.Response.PayloadLen() <= len(payload) || c.Request.RPCInfo().Stats().SendSize() <= uint64(c.Request.PayloadLen()) {
 				return errors.New("response wire information unavailable at finish")
 			}
-			if c.Response.TransInfo().TransStrInfo()["phase"] != "server-response" {
+			if remote.AccessHeaders(c.Response.TransInfo()).String("phase") != "server-response" {
 				return errors.New("response delta overwritten")
 			}
-			c.Response.TransInfo().TransStrInfo()["phase"] = "client-finish"
+			remote.AccessHeaders(c.Response.TransInfo()).SetString("phase", "client-finish")
 			return nil
 		},
 	}
@@ -649,7 +649,7 @@ func TestUnaryLifecycleResponseErrors(t *testing.T) {
 				opts = append(opts, server.WithPayloadCodec(&countingPayload{PayloadCodec: thriftcodec.NewThriftCodec(), err: errors.New("server marshal")}))
 			case "encode":
 				sh.response = func(ctx context.Context, c *remote.UnaryCall) error {
-					c.Response.TransInfo().TransStrInfo()["too-long"] = strings.Repeat("x", 1<<17)
+					remote.AccessHeaders(c.Response.TransInfo()).SetString("too-long", strings.Repeat("x", 1<<17))
 					return nil
 				}
 			case "flush":

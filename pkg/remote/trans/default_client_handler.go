@@ -82,8 +82,13 @@ func (t *cliTransHandler) Read(ctx context.Context, conn net.Conn, recvMsg remot
 				nctx = ctx
 			}
 			call.ReadEnd = time.Now()
-			if err == nil && ctx.Err() != nil {
-				err = ctx.Err()
+			// A deadline/cancel that fired during the blocking read is the
+			// attempt outcome; the self-close read error is only its symptom.
+			// Keep finish and caller on the same error.
+			if call.Attempt != nil {
+				if ctxErr := call.Attempt.Err(); ctxErr != nil {
+					err = ctxErr
+				}
 			}
 			if err != nil {
 				call.FailureStage = remote.UnaryFailureReceive

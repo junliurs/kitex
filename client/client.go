@@ -372,6 +372,14 @@ func applyCallOptions(ctx context.Context, cfg rpcinfo.MutableRPCConfig, svr rem
 	return ctx, nil
 }
 
+// needsRetryContext reports whether this call must add the retry context
+// wrapper. The retry container is the only reader of the wrapper's keys; a
+// nested call that inherits CtxReqOp from an outer call also needs its own
+// wrapper so it does not inherit the outer request's write state.
+func (kc *kClient) needsRetryContext(ctx context.Context) bool {
+	return kc.opt.UnaryOptions.RetryContainer != nil || ctx.Value(retry.CtxReqOp) != nil
+}
+
 // Call implements the Client interface .
 func (kc *kClient) Call(ctx context.Context, method string, request, response interface{}) (err error) {
 	// merge backup context if no metainfo found in ctx
@@ -411,8 +419,9 @@ func (kc *kClient) Call(ctx context.Context, method string, request, response in
 
 	// Add necessary keys to context for isolation between kitex client method calls.
 	// Only the retry container reads these keys; without a container the extra
-	// context wrapper is pure overhead on the default path.
-	if kc.opt.UnaryOptions.RetryContainer != nil {
+	// context wrapper is pure overhead. A nested call that inherits CtxReqOp
+	// from an outer call still needs its own wrapper.
+	if kc.needsRetryContext(ctx) {
 		ctx = retry.PrepareRetryContext(ctx)
 	}
 
@@ -785,16 +794,33 @@ func purifyProtocol(cfg rpcinfo.MutableRPCConfig, tp transport.Protocol, streamC
 func initRPCInfo(ctx context.Context, method string, opt *client.Options, svcInfo *serviceinfo.ServiceInfo,
 	retryTimes int, firstRI rpcinfo.RPCInfo, streamCall bool,
 ) (context.Context, rpcinfo.RPCInfo, *callopt.CallOptions) {
-	cfg := rpcinfo.AsMutableRPCConfig(opt.Configs).Clone()
 	rmt := remoteinfo.NewRemoteInfo(opt.Svr, method)
+	// Unary attempts inline everything except To(), which stays a RemoteInfo
+	// because discovery and retry mutate it. Streaming keeps the old component
+	// graph. Retry reuses the inline type so atomic.Value sees one concrete type.
+	inline := !streamCall
+	var ri rpcinfo.RPCInfo
+	var cfg rpcinfo.MutableRPCConfig
+	var rpcStats rpcinfo.MutableRPCStats
+	if inline {
+		ri = rpcinfo.NewClientRPCInfoWithInlineFields(rmt.ImmutableView())
+		rpcinfo.AsMutableEndpointInfo(ri.From()).ResetFromBasicInfo(opt.Cli)
+		cfg = rpcinfo.AsMutableRPCConfig(ri.Config())
+		cfg.CopyFrom(opt.Configs)
+		rpcStats = rpcinfo.AsMutableRPCStats(ri.Stats())
+		if firstRI != nil {
+			rpcinfo.CopyForRetryInto(rpcStats, firstRI.Stats())
+		}
+	} else {
+		cfg = rpcinfo.AsMutableRPCConfig(opt.Configs).Clone()
+		if firstRI != nil {
+			rpcStats = rpcinfo.AsMutableRPCStats(firstRI.Stats().CopyForRetry())
+		} else {
+			rpcStats = rpcinfo.AsMutableRPCStats(rpcinfo.NewRPCStats())
+		}
+	}
 	var callOpts *callopt.CallOptions
 	ctx, callOpts = applyCallOptions(ctx, cfg, rmt, opt)
-	var rpcStats rpcinfo.MutableRPCStats
-	if firstRI != nil {
-		rpcStats = rpcinfo.AsMutableRPCStats(firstRI.Stats().CopyForRetry())
-	} else {
-		rpcStats = rpcinfo.AsMutableRPCStats(rpcinfo.NewRPCStats())
-	}
 	if opt.StatsLevel != nil {
 		rpcStats.SetLevel(*opt.StatsLevel)
 	}
@@ -808,14 +834,22 @@ func initRPCInfo(ctx context.Context, method string, opt *client.Options, svcInf
 		rmt.SetTag(rpcinfo.RetryTag, strconv.Itoa(retryTimes))
 	}
 
-	// Export read-only views to external users.
-	ri := rpcinfo.NewRPCInfo(
-		rpcinfo.FromBasicInfo(opt.Cli),
-		rmt.ImmutableView(),
-		rpcinfo.NewInvocation(svcInfo.ServiceName, method, svcInfo.GetPackageName()),
-		cfg.ImmutableView(),
-		rpcStats.ImmutableView(),
-	)
+	if inline {
+		ink := ri.Invocation().(rpcinfo.InvocationSetter)
+		ink.SetSeqID(rpcinfo.NextSeqID())
+		ink.SetServiceName(svcInfo.ServiceName)
+		ink.SetMethodName(method)
+		ink.SetPackageName(svcInfo.GetPackageName())
+	} else {
+		// Export read-only views to external users.
+		ri = rpcinfo.NewRPCInfo(
+			rpcinfo.FromBasicInfo(opt.Cli),
+			rmt.ImmutableView(),
+			rpcinfo.NewInvocation(svcInfo.ServiceName, method, svcInfo.GetPackageName()),
+			cfg.ImmutableView(),
+			rpcStats.ImmutableView(),
+		)
+	}
 
 	inkSetter := ri.Invocation().(rpcinfo.InvocationSetter)
 	// set ServiceInfo to judge whether it's combine service in ttheader codec.

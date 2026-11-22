@@ -166,42 +166,30 @@ func (b *headerBlock) seal() []byte {
 }
 
 func (a HeaderAccess) NativeBlock() ([]byte, bool) {
-	if ti, ok := a.info.(*transInfo); ok && ti.shared != nil {
-		s := ti.shared
-		s.sync()
-		// Capacity reserved for actual Native output, reused with the message.
-		if !s.block.ensure(2048) {
-			return nil, false
-		}
-		return s.block.seal(), s.block.pins.owned()
-	}
 	ti, ok := a.info.(*transInfo)
-	if !ok || !ti.primary {
+	if !ok || ti.shared == nil {
 		return nil, false
 	}
-	b := &ti.store.block
-	return b.seal(), b.pins.owned()
+	s := ti.shared
+	s.sync()
+	// Capacity reserved for actual Native output, reused with the message.
+	if !s.block.ensure(2048) {
+		return nil, false
+	}
+	return s.block.seal(), s.block.pins.owned()
 }
 
 func (a HeaderAccess) SetNativeMetadata(field int, value string) bool {
-	if ti, ok := a.info.(*transInfo); ok && ti.shared != nil && field >= 0 && field < headerBlockMetadataSize {
-		s := ti.shared
-		s.sync()
-		if !s.block.ensure(len(value)) {
-			return false
-		}
-		s.block.setMetadata(field, s.block.put(value), len(value))
-		s.block.seal()
-		return true
-	}
 	ti, ok := a.info.(*transInfo)
-	if !ok || !ti.primary || field < 0 || field >= headerBlockMetadataSize {
+	if !ok || ti.shared == nil || field < 0 || field >= headerBlockMetadataSize {
 		return false
 	}
-	b := &ti.store.block
-	if !b.ensure(len(value)) {
+	s := ti.shared
+	s.sync()
+	if !s.block.ensure(len(value)) {
 		return false
 	}
-	b.setMetadata(field, b.put(value), len(value))
+	s.block.setMetadata(field, s.block.put(value), len(value))
+	s.block.seal()
 	return true
 }

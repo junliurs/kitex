@@ -56,18 +56,9 @@ func (ch *clientTTHeaderHandler) WriteMeta(ctx context.Context, msg remote.Messa
 		return ctx, nil
 	}
 	ri := msg.RPCInfo()
-	transInfo := msg.TransInfo()
-
-	headers := remote.AccessHeaders(transInfo)
-	if headers.Primary() {
-		writeClientIntHeaders(msg, headers.SetInt)
-	} else {
-		hd := make(map[uint16]string, 5)
-		writeClientIntHeaders(msg, func(k uint16, v string) { hd[k] = v })
-		transInfo.PutTransIntInfo(hd)
-	}
+	writeClientIntHeadersTo(msg)
 	if idlSvcName := getIDLSvcName(ri); idlSvcName != "" {
-		headers.SetString(transmeta.HeaderIDLServiceName, idlSvcName)
+		remote.AccessHeaders(msg.TransInfo()).SetString(transmeta.HeaderIDLServiceName, idlSvcName)
 	}
 	return ctx, nil
 }

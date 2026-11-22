@@ -322,7 +322,7 @@ func (t *svrTransHandler) GracefulShutdown(ctx context.Context) error {
 	cfg := rpcinfo.AsMutableRPCConfig(ri.Config())
 	cfg.SetTransportProtocol(transport.TTHeader)
 	cfg.SetPayloadCodec(serviceinfo.Thrift)
-	msg.TransInfo().TransStrInfo()[transmeta.HeaderConnectionReadyToReset] = "1"
+	setMuxString(msg, transmeta.HeaderConnectionReadyToReset, "1")
 
 	// wait until all notifications are sent and clients stop using those connections
 	done := make(chan struct{})

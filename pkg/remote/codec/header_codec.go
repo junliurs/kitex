@@ -93,7 +93,6 @@ func (t ttHeader) encode(ctx context.Context, message remote.Message, out remote
 }
 
 func (t ttHeader) decode(ctx context.Context, message remote.Message, in remote.ByteBuffer) (err error) {
-	remote.PreparePrimaryHeaders(ctx, message, message.RPCRole() == remote.Client)
 	param, err := remote.AccessHeaders(message.TransInfo()).DecodeTTHeader(ctx, in)
 	if err != nil {
 		return perrors.NewProtocolError(err)
@@ -118,6 +117,10 @@ func (t ttHeader) decode(ctx context.Context, message remote.Message, in remote.
 }
 
 func readStrKVInfo(idx *int, buf []byte, info map[string]string) (has bool, err error) {
+	return readStrKVInfoSink(idx, buf, func(key, val string) { info[key] = val })
+}
+
+func readStrKVInfoSink(idx *int, buf []byte, set func(string, string)) (has bool, err error) {
 	kvSize, err := Bytes2Uint16(buf, *idx)
 	*idx += 2
 	if err != nil {
@@ -137,7 +140,7 @@ func readStrKVInfo(idx *int, buf []byte, info map[string]string) (has bool, err 
 		if err != nil {
 			return false, fmt.Errorf("error reading str kv info: %s", err.Error())
 		}
-		info[key] = val
+		set(key, val)
 	}
 	return true, nil
 }
@@ -207,9 +210,7 @@ func (m meshHeader) decode(ctx context.Context, message remote.Message, in remot
 	if headerInfo, err = in.Next(int(headerLen)); err != nil {
 		return perrors.NewProtocolErrorWithMsg(fmt.Sprintf("meshHeader read header buf failed, %s", err.Error()))
 	}
-	mapInfo := message.TransInfo().TransStrInfo()
-	idx := 0
-	if _, err = readStrKVInfo(&idx, headerInfo, mapInfo); err != nil {
+	if err = decodeMeshHeaderStrings(message, headerInfo); err != nil {
 		return perrors.NewProtocolErrorWithMsg(fmt.Sprintf("meshHeader read kv info failed, %s", err.Error()))
 	}
 	fillBasicInfoOfTTHeader(message)

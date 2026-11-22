@@ -15,9 +15,9 @@ import (
 func TestSharedFieldsRoundTripAndOwnership(t *testing.T) {
 	for _, response := range []bool{false, true} {
 		ti := newTransInfo().(*transInfo)
-		h := AccessHeaders(ti)
-		if !h.EnableSharedFields(response) || ti.store != nil || h.View() != nil {
-			t.Fatal("shared mode allocated the old HeaderStore/view")
+		h := enableShared(ti, response)
+		if ti.shared == nil || ti.intInfo != nil || ti.strInfo != nil {
+			t.Fatal("shared mode allocated maps")
 		}
 		ints := map[uint16]string{3: "caller", 9: "Echo", 65535: "extension"}
 		strs := map[string]string{"opaque": "binary\x00value", ttheader.GDPRToken: "token"}
@@ -52,12 +52,12 @@ func TestSharedFieldsRoundTripAndOwnership(t *testing.T) {
 		if err != nil || !reflect.DeepEqual(decoded.IntInfo, ints) || !reflect.DeepEqual(decoded.StrInfo, strs) {
 			t.Fatalf("wire mismatch: %v %+v", err, decoded)
 		}
-		a, b := h.LegacyMaps()
+		a, b := materializedMaps(h)
 		if !reflect.DeepEqual(a, ints) || !reflect.DeepEqual(b, strs) {
 			t.Fatal("materialized maps differ")
 		}
 		ti.zero()
-		h.EnableSharedFields(response)
+		h = enableShared(ti, response)
 		h.SetString("reuse", strings.Repeat("z", 8192))
 		if saved != "caller" {
 			t.Fatal("saved Go string changed after recycle")
@@ -67,8 +67,7 @@ func TestSharedFieldsRoundTripAndOwnership(t *testing.T) {
 
 func TestSharedFieldsReadsNativeWrites(t *testing.T) {
 	ti := newTransInfo().(*transInfo)
-	h := AccessHeaders(ti)
-	h.EnableSharedFields(false)
+	h := enableShared(ti, false)
 	h.SetInt(6, "default")
 	data, _ := h.NativeBlock()
 	index := binary.LittleEndian.Uint16(data[headerBlockSlots+12:])
@@ -93,8 +92,7 @@ func TestSharedFieldsReadsNativeWrites(t *testing.T) {
 
 func TestSharedFieldsBatchAppend(t *testing.T) {
 	ti := newTransInfo().(*transInfo)
-	h := AccessHeaders(ti)
-	h.EnableSharedFields(false)
+	h := enableShared(ti, false)
 	values := make(map[string]string, 128)
 	for i := 0; i < 128; i++ {
 		values[fmt.Sprintf("bench-extra-%03d", i)] = "value"
@@ -116,7 +114,7 @@ func TestSharedFieldsBatchAppend(t *testing.T) {
 		t.Fatal("delete after batch failed")
 	}
 	ti.zero()
-	h.EnableSharedFields(false)
+	h = enableShared(ti, false)
 	h.SetString("bench-extra-000", "again")
 	if got, ok := h.StringValue("bench-extra-000"); !ok || got != "again" {
 		t.Fatalf("after reset: %q %v", got, ok)
@@ -125,8 +123,7 @@ func TestSharedFieldsBatchAppend(t *testing.T) {
 
 func TestSharedFieldsAppendStringPairs(t *testing.T) {
 	ti := newTransInfo().(*transInfo)
-	h := AccessHeaders(ti)
-	h.EnableSharedFields(false)
+	h := enableShared(ti, false)
 	pairs := make([]HeaderPair, 128)
 	for i := range pairs {
 		pairs[i] = HeaderPair{Key: fmt.Sprintf("bench-extra-%03d", i), Value: "value"}

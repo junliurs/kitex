@@ -79,12 +79,7 @@ func payloadChecksumGenerate(ctx context.Context, pv PayloadValidator, outboundP
 			return err
 		}
 		key := getValidatorKey(ctx, pv)
-		headers := remote.AccessHeaders(message.TransInfo())
-		if headers.Primary() {
-			headers.SetString(key, value)
-		} else if strInfo := message.TransInfo().TransStrInfo(); strInfo != nil {
-			strInfo[key] = value
-		}
+		setValidatorString(message, key, value)
 	}
 	return nil
 }
@@ -100,16 +95,9 @@ func payloadChecksumValidate(ctx context.Context, pv PayloadValidator, in remote
 
 	// get key and value
 	key := getValidatorKey(ctx, pv)
-	headers := remote.AccessHeaders(message.TransInfo())
-	var expectedValue string
-	if headers.Primary() {
-		expectedValue = headers.String(key)
-	} else {
-		strInfo := message.TransInfo().TransStrInfo()
-		if strInfo == nil {
-			return nil
-		}
-		expectedValue = strInfo[key]
+	expectedValue, ok := validatorString(message, key)
+	if !ok {
+		return nil
 	}
 	payloadLen := message.PayloadLen() // total length
 	payload, err := in.Peek(payloadLen)

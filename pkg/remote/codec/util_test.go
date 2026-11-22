@@ -1,3 +1,5 @@
+//go:build !proxyless
+
 /*
  * Copyright 2021 CloudWeGo Authors
  *

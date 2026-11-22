@@ -1287,6 +1287,37 @@ func Test_initRPCInfoWithStreamClientCallOption(t *testing.T) {
 	test.Assert(t, ri.Config().StreamRecvTimeout() == callOptTimeout)
 }
 
+func TestNeedsRetryContext(t *testing.T) {
+	svcInfo := mocks.ServiceInfo()
+	cliIntf, err := NewClient(svcInfo, WithDestService("testService"))
+	test.Assert(t, err == nil, err)
+	cli := cliIntf.(*kcFinalizerClient)
+
+	test.Assert(t, !cli.needsRetryContext(context.Background()))
+
+	op := int32(retry.OpNo)
+	inherited := context.WithValue(context.Background(), retry.CtxReqOp, &op)
+	test.Assert(t, cli.needsRetryContext(inherited))
+
+	cli.opt.InitRetryContainer()
+	test.Assert(t, cli.needsRetryContext(context.Background()))
+}
+
+func Test_initRPCInfoInlineSeqID(t *testing.T) {
+	svcInfo := mocks.ServiceInfo()
+	cliIntf, err := NewClient(svcInfo, WithDestService("testService"))
+	test.Assert(t, err == nil, err)
+	cli := cliIntf.(*kcFinalizerClient)
+
+	_, ri1, _ := cli.initRPCInfo(context.Background(), mocks.MockMethod, 0, nil, false)
+	_, ri2, _ := cli.initRPCInfo(context.Background(), mocks.MockMethod, 0, nil, false)
+	test.Assert(t, ri1.Invocation().SeqID() != 0)
+	test.Assert(t, ri2.Invocation().SeqID() != 0)
+	test.Assert(t, ri1.Invocation().SeqID() != ri2.Invocation().SeqID())
+	rpcinfo.PutRPCInfo(ri1)
+	rpcinfo.PutRPCInfo(ri2)
+}
+
 func Test_WithStreamEventHandler(t *testing.T) {
 	svcInfo := mocks.ServiceInfo()
 	testService := "testService"

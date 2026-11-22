@@ -19,13 +19,18 @@ package rpcinfo
 import (
 	"sync"
 
+	"github.com/cloudwego/kitex/internal"
 	"github.com/cloudwego/kitex/pkg/stats"
 )
 
-var inlineRPCInfoPool sync.Pool
+var (
+	inlineRPCInfoPool       sync.Pool
+	inlineClientRPCInfoPool sync.Pool
+)
 
 func init() {
 	inlineRPCInfoPool.New = newInlineRPCInfo
+	inlineClientRPCInfoPool.New = newInlineClientRPCInfo
 }
 
 type inlineRPCInfo struct {
@@ -51,16 +56,20 @@ func (r *inlineRPCInfo) Config() RPCConfig { return &r.config }
 // Stats implements the RPCInfo interface.
 func (r *inlineRPCInfo) Stats() RPCStats { return &r.stats }
 
-// Recycle reuses the inlineRPCInfo.
-func (r *inlineRPCInfo) Recycle() {
-	if !PoolEnabled() {
-		return
-	}
+func (r *inlineRPCInfo) reset() {
 	r.from.zero()
 	r.to.zero()
 	r.invocation.zero()
 	r.config.initialize()
 	r.stats.Reset()
+}
+
+// Recycle reuses the inlineRPCInfo.
+func (r *inlineRPCInfo) Recycle() {
+	if !PoolEnabled() {
+		return
+	}
+	r.reset()
 	inlineRPCInfoPool.Put(r)
 }
 
@@ -80,5 +89,49 @@ func newInlineRPCInfo() interface{} {
 	r := &inlineRPCInfo{}
 	r.config.initialize()
 	r.stats.eventMap = make([]event, maxEventNum)
+	return r
+}
+
+// inlineClientRPCInfo keeps the client's RemoteInfo (To) outside the inline
+// struct because the client mutates instance and tags during discovery and
+// retry. The other five components stay inlined.
+type inlineClientRPCInfo struct {
+	inlineRPCInfo
+	remoteTo EndpointInfo
+}
+
+// To implements the RPCInfo interface.
+func (r *inlineClientRPCInfo) To() EndpointInfo { return r.remoteTo }
+
+// Recycle reuses the client RPCInfo and returns the RemoteInfo to its pool.
+func (r *inlineClientRPCInfo) Recycle() {
+	if !PoolEnabled() {
+		return
+	}
+	if v, ok := r.remoteTo.(internal.Reusable); ok {
+		v.Recycle()
+	}
+	r.inlineRPCInfo.reset()
+	r.remoteTo = nil
+	inlineClientRPCInfoPool.Put(r)
+}
+
+func newInlineClientRPCInfo() interface{} {
+	r := &inlineClientRPCInfo{}
+	once.Do(func() {
+		stats.FinishInitialization()
+		maxEventNum = stats.MaxEventNum()
+	})
+	r.config.initialize()
+	r.stats.eventMap = make([]event, maxEventNum)
+	return r
+}
+
+// NewClientRPCInfoWithInlineFields creates a client RPCInfo with inlined
+// from/invocation/config/stats and an external RemoteInfo for To(). The
+// caller must fill From(), Invocation(), and Config() before publishing it.
+func NewClientRPCInfoWithInlineFields(to EndpointInfo) RPCInfo {
+	r := inlineClientRPCInfoPool.Get().(*inlineClientRPCInfo)
+	r.remoteTo = to
 	return r
 }

@@ -85,6 +85,13 @@ func NewServerInvocation() Invocation {
 	return ivk
 }
 
+// NextSeqID returns the next non-zero sequence ID. Inline RPCInfo constructors
+// use it instead of NewInvocation so they keep the same seqID semantics
+// without allocating a separate invocation.
+func NextSeqID() int32 {
+	return genSeqID()
+}
+
 func genSeqID() int32 {
 	id := atomic.AddInt32(&globalSeqID, 1)
 	if id == 0 {

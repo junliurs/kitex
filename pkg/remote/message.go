@@ -116,7 +116,9 @@ func NewMessage(data interface{}, ri rpcinfo.RPCInfo, msgType MessageType, rpcRo
 	msg.rpcInfo = ri
 	msg.msgType = msgType
 	msg.rpcRole = rpcRole
-	msg.transInfo = transInfoPool.Get().(*transInfo)
+	ti := transInfoPool.Get().(*transInfo)
+	initTransInfo(ti, ri, msgType)
+	msg.transInfo = ti
 	return msg
 }
 
@@ -243,39 +245,18 @@ func (m *message) Recycle() {
 	messagePool.Put(m)
 }
 
-// TransInfo contains transport information.
-type TransInfo interface {
-	TransStrInfo() map[string]string
-	TransIntInfo() map[uint16]string
-	PutTransIntInfo(map[uint16]string)
-	PutTransStrInfo(kvInfo map[string]string)
-	Recycle()
-}
-
-func newTransInfo() interface{} {
-	return &transInfo{fresh: true}
-}
-
 type transInfo struct {
-	store                   *headerStore
-	shared, sharedBuffer    *sharedFields
-	primary, escaped, fresh bool
-	strInfo                 map[string]string
-	intInfo                 map[uint16]string
+	shared, sharedBuffer *sharedFields
+	strInfo              map[string]string
+	intInfo              map[uint16]string
 }
 
 func (ti *transInfo) zero() {
-	ti.primary = false
-	ti.fresh = true
 	if ti.sharedBuffer != nil {
 		ti.sharedBuffer.reset()
 		ti.sharedBuffer.block.recycle()
 	}
 	ti.shared = nil
-	if ti.store != nil {
-		ti.store.reset(false)
-		ti.store.block.recycle()
-	}
 	for k := range ti.intInfo {
 		delete(ti.intInfo, k)
 	}

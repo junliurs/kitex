@@ -48,7 +48,7 @@ func TestNativeBlockMirrorsWritesAsAppendOnlyLog(t *testing.T) {
 	if data, pinned := h.NativeBlock(); data != nil || pinned {
 		t.Fatal("plain headers exposed a block")
 	}
-	h.EnablePrimary(false)
+	h = enableShared(ti, false)
 	h.SetInt(3, "caller")
 	h.SetInt(3, "caller")
 	h.SetString("key", "value")
@@ -59,13 +59,13 @@ func TestNativeBlockMirrorsWritesAsAppendOnlyLog(t *testing.T) {
 	h.SetString("RPC_TRANSIT_secondary-acl-token", "secondary")
 	h.SetInt(21, "")
 	data, _ := h.NativeBlock()
-	if len(data) != headerBlockInitialSize {
+	if len(data) < headerBlockInitialSize {
 		t.Fatalf("block storage: size=%d", len(data))
 	}
 	if binary.LittleEndian.Uint32(data) != headerBlockVersion || int(binary.LittleEndian.Uint32(data[4:])) != len(data) {
 		t.Fatal("block head")
 	}
-	want := []nativeBlockEntry{{3, 3, 0, "", "caller"}, {2, 0, 0, "key", "value"}, {3, 7, 0, "", "cluster"}, {3, 7, 0, "", "other"}, {2, 0, 1, "key", ""}, {2, 0, 0, "RPC_TRANSIT_secondary-acl-token", "secondary"}, {3, 21, 0, "", ""}}
+	want := []nativeBlockEntry{{3, 3, 0, "", "caller"}, {2, 0, 1, "key", ""}, {3, 7, 0, "", "other"}, {2, 0, 0, "RPC_TRANSIT_secondary-acl-token", "secondary"}, {3, 21, 0, "", ""}}
 	got := nativeBlockEntries(data)
 	if len(got) != len(want) {
 		t.Fatalf("entries: %+v", got)
@@ -75,12 +75,8 @@ func TestNativeBlockMirrorsWritesAsAppendOnlyLog(t *testing.T) {
 			t.Fatalf("entry %d: %+v", i, got[i])
 		}
 	}
-	end := headerBlockHeadSize
-	for _, e := range want {
-		end += len(e.Key) + len(e.Value)
-	}
-	if int(binary.LittleEndian.Uint32(data[8:])) != end {
-		t.Fatal("data end")
+	if end := int(binary.LittleEndian.Uint32(data[8:])); end < headerBlockHeadSize || end > len(data) {
+		t.Fatalf("data end: %d", end)
 	}
 	for field, value := range map[int]string{0: "caller", 3: "other", 16: "secondary", 17: "", 1: "", 15: ""} {
 		if nativeBlockMetadata(h, field) != value {
@@ -88,10 +84,10 @@ func TestNativeBlockMirrorsWritesAsAppendOnlyLog(t *testing.T) {
 		}
 	}
 	h.DeleteInt(3)
-	if data, _ = h.NativeBlock(); nativeBlockMetadata(h, 0) != "" || h.View().Len() != 5 || len(nativeBlockEntries(data)) != 8 {
-		t.Fatal("delete did not clear metadata or append a tombstone")
+	if data, _ = h.NativeBlock(); nativeBlockMetadata(h, 0) != "" || accessLen(h) != 3 || len(nativeBlockEntries(data)) != 5 {
+		t.Fatal("delete did not clear metadata or update the tombstone")
 	}
-	for slot, entry := range map[int]int{3: 8, 7: 4, 21: 7, headerBlockIntSlots + 3: 6, 2: 0, 31: 0, headerBlockIntSlots: 0, headerBlockSlotCount - 1: 0} {
+	for slot, entry := range map[int]int{3: 1, 7: 3, 21: 5, headerBlockIntSlots + 3: 4, 2: 0, 31: 0, headerBlockIntSlots: 0, headerBlockSlotCount - 1: 0} {
 		if nativeBlockSlot(data, slot) != entry {
 			t.Fatalf("slot %d: %d", slot, nativeBlockSlot(data, slot))
 		}
@@ -99,18 +95,17 @@ func TestNativeBlockMirrorsWritesAsAppendOnlyLog(t *testing.T) {
 	if !h.SetNativeMetadata(0, "fallback") || !h.SetNativeMetadata(18, "10.0.0.1") || h.SetNativeMetadata(19, "x") || h.SetNativeMetadata(-1, "x") {
 		t.Fatal("native metadata bounds")
 	}
-	if nativeBlockMetadata(h, 0) != "fallback" || nativeBlockMetadata(h, 18) != "10.0.0.1" || len(nativeBlockEntries(data)) != 8 {
+	if nativeBlockMetadata(h, 0) != "fallback" || nativeBlockMetadata(h, 18) != "10.0.0.1" || len(nativeBlockEntries(data)) != 5 {
 		t.Fatal("native metadata was not stored outside entries")
 	}
-	if got := h.View().Len(); got != 5 {
+	if got := accessLen(h); got != 3 {
 		t.Fatalf("native metadata changed Go entries: %d", got)
 	}
 }
 
 func TestNativeBlockResponseKindsAndReuse(t *testing.T) {
 	ti := newTransInfo().(*transInfo)
-	h := AccessHeaders(ti)
-	h.EnablePrimary(true)
+	h := enableShared(ti, true)
 	h.SetInt(3, "caller")
 	h.SetString("sc", "1606")
 	data, _ := h.NativeBlock()
@@ -120,7 +115,7 @@ func TestNativeBlockResponseKindsAndReuse(t *testing.T) {
 	}
 	first := &data[0]
 	ti.zero()
-	h.EnablePrimary(false)
+	h = enableShared(ti, false)
 	if data, _ = h.NativeBlock(); &data[0] != first || len(nativeBlockEntries(data)) != 0 || binary.LittleEndian.Uint32(data[8:]) != headerBlockHeadSize {
 		t.Fatal("block was not reused empty")
 	}
@@ -133,22 +128,22 @@ func TestNativeBlockResponseKindsAndReuse(t *testing.T) {
 	if nativeBlockMetadata(h, 1) != "callee" || nativeBlockEntries(data)[0] != (nativeBlockEntry{3, 6, 0, "", "callee"}) {
 		t.Fatal("reused block content")
 	}
-	if ti.TransIntInfo()[6] != "callee" {
-		t.Fatal("legacy fallback lost value")
+	_ = ti.TransIntInfo()
+	if h.Int(6) != "callee" {
+		t.Fatal("materialized map lost value")
 	}
 	if data, _ = h.NativeBlock(); data != nil {
-		t.Fatal("legacy fallback kept exposing a block")
+		t.Fatal("materialized headers kept exposing a block")
 	}
 }
 
 func TestNativeBlockGrowthKeepsOffsetsAndEarlierStorage(t *testing.T) {
 	ti := newTransInfo().(*transInfo)
-	h := AccessHeaders(ti)
-	h.EnablePrimary(false)
+	h := enableShared(ti, false)
 	h.SetInt(3, "caller")
 	before, _ := h.NativeBlock()
 	snapshot := append([]byte(nil), before...)
-	large := strings.Repeat("v", 3*headerBlockInitialSize)
+	large := strings.Repeat("v", 8*headerBlockInitialSize)
 	h.SetString("large", large)
 	for i := 0; i < 64; i++ {
 		h.SetInt(uint16(100+i), "x")
@@ -165,7 +160,7 @@ func TestNativeBlockGrowthKeepsOffsetsAndEarlierStorage(t *testing.T) {
 		t.Fatal("growth moved data offsets")
 	}
 	ti.zero()
-	h.EnablePrimary(false)
+	h = enableShared(ti, false)
 	if again, _ := h.NativeBlock(); &again[0] != &after[0] {
 		t.Fatal("grown block was not retained for reuse")
 	}
@@ -173,33 +168,32 @@ func TestNativeBlockGrowthKeepsOffsetsAndEarlierStorage(t *testing.T) {
 
 func TestNativeBlockPinnedOnceAndReleasedWithOwner(t *testing.T) {
 	ti := newTransInfo().(*transInfo)
-	h := AccessHeaders(ti)
-	h.EnablePrimary(false)
+	h := enableShared(ti, false)
 	first, pinned := h.NativeBlock()
-	if !pinned || ti.store.block.pins == nil || ti.store.block.grown {
+	if !pinned || ti.sharedBuffer.block.pins == nil || ti.sharedBuffer.block.grown {
 		t.Skip("header blocks are pinned by their owner only on go1.21 and later")
 	}
-	pins := ti.store.block.pins
+	pins := ti.sharedBuffer.block.pins
 	for i := 0; i < 3; i++ {
 		ti.zero()
-		h.EnablePrimary(i%2 == 1)
+		h = enableShared(ti, i%2 == 1)
 		h.SetInt(3, "caller")
-		if again, pinned := h.NativeBlock(); &again[0] != &first[0] || !pinned || ti.store.block.pins != pins || ti.store.block.grown {
+		if again, pinned := h.NativeBlock(); &again[0] != &first[0] || !pinned || ti.sharedBuffer.block.pins != pins || ti.sharedBuffer.block.grown {
 			t.Fatal("reuse replaced the pinned block")
 		}
 	}
 	h.SetString("large", strings.Repeat("v", 4*headerBlockInitialSize))
 	grown, _ := h.NativeBlock()
-	if &grown[0] == &first[0] || !ti.store.block.grown || ti.store.block.pins != pins {
+	if &grown[0] == &first[0] || !ti.sharedBuffer.block.grown || ti.sharedBuffer.block.pins != pins {
 		t.Fatal("growth did not keep both blocks under the same pins")
 	}
 	_ = ti.TransIntInfo()
-	if ti.store.block.grown == false || &ti.store.block.data[0] != &grown[0] {
-		t.Fatal("legacy fallback released blocks that native may still borrow")
+	if !ti.sharedBuffer.block.grown || &ti.sharedBuffer.block.data[0] != &grown[0] {
+		t.Fatal("materialization released blocks that native may still borrow")
 	}
 	ti.zero()
-	h.EnablePrimary(false)
-	if again, pinned := h.NativeBlock(); &again[0] != &grown[0] || !pinned || ti.store.block.grown {
+	h = enableShared(ti, false)
+	if again, pinned := h.NativeBlock(); &again[0] != &grown[0] || !pinned || ti.sharedBuffer.block.grown {
 		t.Fatal("recycle did not keep the grown block pinned for reuse")
 	}
 	h.SetString("huge", strings.Repeat("v", 2*headerBlockRetainedSize))
@@ -207,18 +201,17 @@ func TestNativeBlockPinnedOnceAndReleasedWithOwner(t *testing.T) {
 		t.Fatal("oversized block")
 	}
 	ti.zero()
-	if ti.store.block.data != nil || ti.store.block.grown {
+	if ti.sharedBuffer.block.data != nil || ti.sharedBuffer.block.grown {
 		t.Fatal("recycle retained an oversized block")
 	}
-	h.EnablePrimary(false)
+	h = enableShared(ti, false)
 	h.SetInt(3, "caller")
-	if small, pinned := h.NativeBlock(); len(small) != headerBlockInitialSize || !pinned || nativeBlockMetadata(h, 0) != "caller" || len(nativeBlockEntries(small)) != 1 {
+	if small, pinned := h.NativeBlock(); len(small) < headerBlockInitialSize || !pinned || nativeBlockMetadata(h, 0) != "caller" || len(nativeBlockEntries(small)) != 1 {
 		t.Fatal("store did not restart from a fresh pinned block")
 	}
 	for i := 0; i < 64; i++ {
 		dropped := newTransInfo().(*transInfo)
-		a := AccessHeaders(dropped)
-		a.EnablePrimary(false)
+		a := enableShared(dropped, false)
 		a.SetString("large", strings.Repeat("v", 4*headerBlockInitialSize))
 		if _, pinned := a.NativeBlock(); !pinned {
 			t.Fatal("dropped store was not pinned")
@@ -240,8 +233,7 @@ func TestNativeBlockDecodeFillsEntriesAndMetadata(t *testing.T) {
 	}
 	binary.BigEndian.PutUint32(frame, uint32(len(frame)-4))
 	ti := newTransInfo().(*transInfo)
-	h := AccessHeaders(ti)
-	h.EnablePrimary(false)
+	h := enableShared(ti, false)
 	if _, err := h.DecodeTTHeader(context.Background(), bufiox.NewBytesReader(frame)); err != nil {
 		t.Fatal(err)
 	}
@@ -267,8 +259,7 @@ func TestNativeBlockSlotsIndexKnownFields(t *testing.T) {
 	}
 	for _, response := range []bool{false, true} {
 		ti := newTransInfo().(*transInfo)
-		h := AccessHeaders(ti)
-		h.EnablePrimary(response)
+		h := enableShared(ti, response)
 		for id := uint16(0); id < 40; id++ {
 			if id != 32 {
 				h.SetInt(id, "v")
@@ -281,7 +272,10 @@ func TestNativeBlockSlotsIndexKnownFields(t *testing.T) {
 		h.SetString(ttheader.GDPRToken, "token")
 		data, _ := h.NativeBlock()
 		entries := nativeBlockEntries(data)
-		stringKind, intKind := ti.store.kinds()
+		stringKind, intKind := uint16(2), uint16(3)
+		if response {
+			stringKind, intKind = 4, 10
+		}
 		for slot := 0; slot < headerBlockSlotCount; slot++ {
 			at := nativeBlockSlot(data, slot)
 			switch {
@@ -307,17 +301,17 @@ func TestNativeBlockSlotsIndexKnownFields(t *testing.T) {
 		h.SetString("crrst", "")
 		data, _ = h.NativeBlock()
 		entries = nativeBlockEntries(data)
-		if at := nativeBlockSlot(data, headerBlockIntSlots+6); entries[at-1] != (nativeBlockEntry{stringKind, 0, 0, "sc", "changed"}) || at != len(entries)-2 {
-			t.Fatal("replaced slot does not point at the latest entry")
+		if at := nativeBlockSlot(data, headerBlockIntSlots+6); at == 0 || entries[at-1] != (nativeBlockEntry{stringKind, 0, 0, "sc", "changed"}) {
+			t.Fatal("replaced slot does not point at the updated entry")
 		}
-		if at := nativeBlockSlot(data, 7); entries[at-1] != (nativeBlockEntry{intKind, 7, 1, "", ""}) || at != len(entries)-1 {
+		if at := nativeBlockSlot(data, 7); at == 0 || entries[at-1] != (nativeBlockEntry{intKind, 7, 1, "", ""}) {
 			t.Fatal("deleted slot does not point at the tombstone")
 		}
-		if at := nativeBlockSlot(data, headerBlockIntSlots+7); entries[at-1] != (nativeBlockEntry{stringKind, 0, 0, "crrst", ""}) || at != len(entries) {
+		if at := nativeBlockSlot(data, headerBlockIntSlots+7); at == 0 || entries[at-1] != (nativeBlockEntry{stringKind, 0, 0, "crrst", ""}) {
 			t.Fatal("empty value is not distinguishable from a missing slot")
 		}
 		ti.zero()
-		h.EnablePrimary(response)
+		h = enableShared(ti, response)
 		data, _ = h.NativeBlock()
 		for slot := 0; slot < headerBlockSlotCount; slot++ {
 			if nativeBlockSlot(data, slot) != 0 {

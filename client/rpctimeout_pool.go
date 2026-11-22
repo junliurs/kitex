@@ -300,16 +300,16 @@ func runWithoutWorker(ctx context.Context, actx *remote.AttemptContext,
 	if dl, ok := tc.Deadline(); ok {
 		d := time.Until(dl)
 		if d <= 0 {
+			// Do not return before ep: the endpoint owns finish/recycle, and a
+			// prepared attempt must finish exactly once even when the deadline
+			// expired while prepare was running.
 			tc.Cancel(context.DeadlineExceeded)
-			return tc, tc.Err()
+		} else {
+			tm := time.AfterFunc(d, func() { tc.Cancel(context.DeadlineExceeded) })
+			defer tm.Stop()
 		}
-		tm := time.AfterFunc(d, func() { tc.Cancel(context.DeadlineExceeded) })
-		defer tm.Stop()
 	}
-	if parent := tc.Context; parent.Done() != nil {
-		cancelParent := context.AfterFunc(parent, func() { tc.Cancel(parent.Err()) })
-		defer cancelParent()
-	}
+	// Parent cancellation is propagated by AttemptContext from creation.
 	err := func() (err error) {
 		defer func() {
 			if panicInfo := recover(); panicInfo != nil {
@@ -322,12 +322,12 @@ func runWithoutWorker(ctx context.Context, actx *remote.AttemptContext,
 				}
 			}
 		}()
-		if profiler.IsEnabled(tc) {
-			profiler.Tag(tc)
+		if profiler.IsEnabled(ctx) {
+			profiler.Tag(ctx)
 			err = ep(ctx, req, resp)
-			profiler.Untag(tc)
+			profiler.Untag(ctx)
 		} else {
-			err = ep(tc, req, resp)
+			err = ep(ctx, req, resp)
 		}
 		return err
 	}()

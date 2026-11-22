@@ -40,9 +40,6 @@ type netpollConnExtension struct{}
 func (e *netpollConnExtension) SetReadTimeout(ctx context.Context, conn net.Conn, cfg rpcinfo.RPCConfig, role remote.RPCRole) {
 	npConn := conn.(netpoll.Connection)
 	if role == remote.Client {
-		if ctx.Value(remote.SkipNetpollReadTimeoutKey) != nil {
-			return
-		}
 		npConn.SetReadTimeout(trans.GetReadTimeout(cfg))
 	} else {
 		npConn.SetReadTimeout(cfg.ReadWriteTimeout())

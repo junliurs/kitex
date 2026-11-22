@@ -243,6 +243,32 @@ func (r *rpcStats) CopyForRetry() RPCStats {
 	return nr
 }
 
+// CopyForRetryInto copies the retry pass-through stats into an existing stats
+// object, reusing its event map. It mirrors CopyForRetry's selection rules.
+func CopyForRetryInto(dst MutableRPCStats, src RPCStats) {
+	d, ok := dst.(*rpcStats)
+	if !ok {
+		return
+	}
+	s, ok := src.(*rpcStats)
+	if !ok {
+		return
+	}
+	d.Reset()
+	d.level = s.level
+	d.copied = true
+	startIdx := int(stats.RPCStart.Index())
+	userIdx := stats.PredefinedEventNum()
+	for i := 0; i < len(d.eventMap) && i < len(s.eventMap); i++ {
+		if i == startIdx || i >= userIdx {
+			if atomic.LoadUint32(&s.eventMap[i].state) == eventRecorded {
+				d.eventMap[i] = s.eventMap[i]
+				d.eventMap[i].state = eventStale
+			}
+		}
+	}
+}
+
 // SetSendSize sets send size.
 // This should be called by Ping-Pong APIs which only send once.
 func (r *rpcStats) SetSendSize(size uint64) {

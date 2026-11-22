@@ -89,7 +89,7 @@ func (c *muxCliConn) OnRequest(ctx context.Context, connection netpoll.Connectio
 			return
 		}
 
-		crrst := msg.TransInfo().TransStrInfo()[transmeta.HeaderConnectionReadyToReset]
+		crrst := muxString(msg, transmeta.HeaderConnectionReadyToReset)
 		if len(crrst) > 0 {
 			// the server is closing this connection
 			// in this case, let server close the real connection

@@ -54,6 +54,7 @@ type UnaryCall struct {
 	State                           any
 	Conn                            net.Conn
 	ConnID                          uint64
+	Attempt                         *AttemptContext
 	Err                             error
 	FailureStage                    UnaryFailureStage
 	Begin, ConnectStart, ConnectEnd time.Time

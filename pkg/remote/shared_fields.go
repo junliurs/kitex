@@ -17,10 +17,15 @@ import (
 type sharedFields struct {
 	block    headerBlock
 	response bool
+
+	intBatch       bool
+	intBatchFailed bool
 }
 
 func (s *sharedFields) reset() {
 	s.block.reset()
+	s.intBatch = false
+	s.intBatchFailed = false
 }
 
 func (s *sharedFields) sync() {
@@ -173,6 +178,80 @@ func (s *sharedFields) set(integer bool, id uint16, key, value string, deleted b
 	return true
 }
 
+// beginIntBatch starts a group of integer headers decoded from one TTHeader
+// block. The block is synced once and sealed once in endIntBatch.
+func (s *sharedFields) beginIntBatch() {
+	s.sync()
+	s.intBatch = true
+	s.intBatchFailed = false
+}
+
+// addIntRaw appends or updates one integer header without sealing per entry.
+// The value aliases the decoder buffer and is copied into the block.
+func (s *sharedFields) addIntRaw(id uint16, value string) bool {
+	if s.intBatchFailed {
+		return false
+	}
+	if len(value) > 16<<20 {
+		s.intBatchFailed = true
+		return false
+	}
+	b := &s.block
+	e := s.find(true, id, "")
+	if e != nil && binary.LittleEndian.Uint32(e[4:]) == 0 && s.span(e[16:]) == value {
+		return true
+	}
+	_, intKind := s.kinds()
+	if e == nil {
+		slot := -1
+		if id < headerBlockIntSlots {
+			slot = int(id)
+		}
+		if _, ok := b.append(intKind, id, 0, "", value, slot); !ok {
+			s.intBatchFailed = true
+			return false
+		}
+		e = s.entry(b.count - 1)
+	} else {
+		before := len(b.data)
+		if !b.ensure(len(value)) {
+			s.intBatchFailed = true
+			return false
+		}
+		if len(b.data) != before {
+			e = s.find(true, id, "")
+		}
+		offset := b.put(value)
+		binary.LittleEndian.PutUint32(e[4:], 0)
+		binary.LittleEndian.PutUint32(e[16:], offset)
+		binary.LittleEndian.PutUint32(e[20:], uint32(len(value)))
+	}
+	if !s.response {
+		metadata := uint8(0)
+		if int(id) < len(headerMetadataSlot) {
+			metadata = headerMetadataSlot[id]
+		}
+		if metadata > 0 && metadata <= headerBlockMetadataFields {
+			b.setMetadata(int(metadata-1), binary.LittleEndian.Uint32(e[16:]), len(value))
+		}
+	}
+	return true
+}
+
+// endIntBatch seals the block once and reports whether every entry landed.
+func (s *sharedFields) endIntBatch() bool {
+	if !s.intBatch {
+		return !s.intBatchFailed
+	}
+	ok := !s.intBatchFailed
+	if ok && s.block.seal() == nil {
+		ok = false
+	}
+	s.intBatch = false
+	s.intBatchFailed = false
+	return ok
+}
+
 // appendNew appends a header without searching for an existing entry. The
 // caller must have called sync and must guarantee the key is not already in
 // the block; the batch WriteMeta path uses this to avoid the O(H^2) scan.
@@ -201,10 +280,10 @@ func (s *sharedFields) appendNew(integer bool, id uint16, key, value string) boo
 	return true
 }
 
-func (ti *transInfo) setShared(integer bool, id uint16, key, value string, deleted bool) bool {	if !ti.shared.set(integer, id, key, value, deleted) {
+func (ti *transInfo) setShared(integer bool, id uint16, key, value string, deleted bool) bool {
+	if !ti.shared.set(integer, id, key, value, deleted) {
 		return false
 	}
-	ti.fresh = false
 	if (integer && id == 32) || (!integer && key == ttheader.GDPRToken) {
 		_, left := ti.shared.value(true, 32, "")
 		_, right := ti.shared.value(false, 0, ttheader.GDPRToken)
@@ -237,6 +316,43 @@ func (ti *transInfo) SetIntRaw(id uint16, value []byte) {
 	ti.SetInt(id, string(value))
 }
 
+// BeginIntBatch implements ttheader.BatchRawHeaderSink.
+func (ti *transInfo) BeginIntBatch() {
+	if ti.shared != nil {
+		ti.shared.beginIntBatch()
+	}
+}
+
+// AddIntRaw implements ttheader.BatchRawHeaderSink. If the shared block cannot
+// take the entry, the partial batch is sealed, materialized, and the rest of
+// the block continues through the map path.
+func (ti *transInfo) AddIntRaw(id uint16, value []byte) {
+	if ti.shared != nil && ti.shared.intBatch {
+		if ti.shared.addIntRaw(id, view(value)) {
+			return
+		}
+		ti.shared.endIntBatch()
+		ti.materialize()
+	}
+	ti.SetInt(id, string(value))
+}
+
+// EndIntBatch implements ttheader.BatchRawHeaderSink.
+func (ti *transInfo) EndIntBatch() {
+	if ti.shared == nil {
+		return
+	}
+	if !ti.shared.endIntBatch() {
+		ti.materialize()
+		return
+	}
+	_, left := ti.shared.value(true, 32, "")
+	_, right := ti.shared.value(false, 0, ttheader.GDPRToken)
+	if left && right {
+		ti.materialize()
+	}
+}
+
 // SetStringRaw implements ttheader.RawHeaderSink.
 func (ti *transInfo) SetStringRaw(key, value []byte) {
 	if ti.shared != nil {
@@ -246,29 +362,6 @@ func (ti *transInfo) SetStringRaw(key, value []byte) {
 		ti.materialize()
 	}
 	ti.SetString(string(key), string(value))
-}
-
-func (a HeaderAccess) EnableSharedFields(response bool) bool {
-	ti, ok := a.info.(*transInfo)
-	if !ok {
-		return false
-	}
-	if ti.shared != nil {
-		return ti.shared.response == response
-	}
-	if ti.escaped && ti.fresh && len(ti.intInfo) == 0 && len(ti.strInfo) == 0 {
-		ti.intInfo, ti.strInfo, ti.escaped = nil, nil, false
-	}
-	if ti.primary || ti.escaped || len(ti.intInfo) != 0 || len(ti.strInfo) != 0 {
-		return false
-	}
-	if ti.sharedBuffer == nil {
-		ti.sharedBuffer = new(sharedFields)
-	}
-	ti.shared = ti.sharedBuffer
-	ti.shared.response = response
-	ti.shared.reset()
-	return true
 }
 
 func (a HeaderAccess) SharedFields() bool {

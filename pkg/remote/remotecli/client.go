@@ -116,7 +116,15 @@ func (c *client) Send(ctx context.Context, ri rpcinfo.RPCInfo, req remote.Messag
 	if err != nil {
 		if call := remote.UnaryCallFromContext(ctx); call != nil {
 			call.FailureStage = remote.UnaryFailureSend
+			if call.Attempt != nil {
+				if ctxErr := call.Attempt.Err(); ctxErr != nil {
+					err = ctxErr
+				}
+			}
 			err = call.FinishClient(ctx, err)
+			if call.Attempt != nil {
+				call.Attempt.ClearCancelHook()
+			}
 		}
 		c.connManager.ReleaseConn(err, ri)
 		c.connManager = nil
@@ -143,6 +151,12 @@ func (c *client) Recv(ctx context.Context, ri rpcinfo.RPCInfo, resp remote.Messa
 		time.Sleep(time.Millisecond / 2)
 	}
 
+	if call := remote.UnaryCallFromContext(ctx); call != nil && call.Attempt != nil {
+		// The hook must be gone before the connection returns to the pool.
+		// ClearCancelHook waits for an in-flight hook, so a concurrent parent
+		// cancel cannot close a connection that is already reusable.
+		call.Attempt.ClearCancelHook()
+	}
 	c.connManager.ReleaseConn(err, ri)
 	c.connManager = nil
 	return err
