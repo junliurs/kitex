@@ -75,14 +75,18 @@ func (mi *metainfoClientHandler) WriteMeta(ctx context.Context, sendMsg remote.M
 }
 
 func (mi *metainfoClientHandler) ReadMeta(ctx context.Context, recvMsg remote.Message) (context.Context, error) {
-	// SetBackwardValuesFromMap is a no-op without a receiver. Skip the header
-	// walk and map allocation when the caller did not opt into backward values.
+	// SetBackwardValues is a no-op without a receiver. Skip the header walk
+	// when the caller did not opt into backward values.
 	if !metainfo.HasBackwardValues(ctx) {
 		return ctx, nil
 	}
 	if info := recvMsg.TransInfo(); info != nil {
-		if kvs := metainfoHeaderValues(info, false); len(kvs) > 0 {
-			metainfo.SetBackwardValuesFromMap(ctx, kvs)
+		// Collect owned key/value pairs and hand them to the receiver with one
+		// lock, instead of building a temporary map and hashing every key.
+		var small [16]string
+		pairs := remote.AccessHeaders(info).AppendStringPairsOwned(small[:0])
+		if len(pairs) > 0 {
+			metainfo.SetBackwardValues(ctx, pairs...)
 		}
 	}
 	return ctx, nil

@@ -20,12 +20,17 @@ type sharedFields struct {
 
 	intBatch       bool
 	intBatchFailed bool
+
+	// strIndex is only set while a large header decode is running. It is
+	// cleared when the decode ends, materializes, or resets the block.
+	strIndex *headerStrIndex
 }
 
 func (s *sharedFields) reset() {
 	s.block.reset()
 	s.intBatch = false
 	s.intBatchFailed = false
+	s.strIndex = nil
 }
 
 func (s *sharedFields) sync() {
@@ -280,6 +285,61 @@ func (s *sharedFields) appendNew(integer bool, id uint16, key, value string) boo
 	return true
 }
 
+// setIndexed is set() with the temporary decode index replacing the linear
+// scan. It keeps the same last-wins, metadata and seal behavior.
+func (s *sharedFields) setIndexed(key, value string, idx *headerStrIndex) bool {
+	s.sync()
+	b := &s.block
+	if b.count != idx.total {
+		// Native or an unindexed path appended entries; rebuild before lookup.
+		idx.rebuild(s)
+	}
+	e := idx.find(s, key)
+	active := e != nil && binary.LittleEndian.Uint32(e[4:]) == 0
+	if active && s.span(e[16:]) == value {
+		return true
+	}
+	if len(key) > 16<<20 || len(value) > 16<<20 {
+		return false
+	}
+	strKind, _ := s.kinds()
+	if e == nil {
+		if _, ok := b.append(strKind, 0, 0, key, value, headerBlockStringSlot(key)); !ok {
+			return false
+		}
+		e = s.entry(b.count - 1)
+		idx.add(s, key, b.count-1)
+		idx.total = b.count
+	} else {
+		// ensure may relocate the block, so locate the entry again afterwards.
+		before := len(b.data)
+		if !b.ensure(len(value)) {
+			return false
+		}
+		if len(b.data) != before {
+			e = idx.find(s, key)
+		}
+		offset := b.put(value)
+		binary.LittleEndian.PutUint32(e[4:], 0)
+		binary.LittleEndian.PutUint32(e[16:], offset)
+		binary.LittleEndian.PutUint32(e[20:], uint32(len(value)))
+	}
+	if !s.response {
+		metadata := uint8(0)
+		if key == ttheader.GDPRToken {
+			metadata = 16
+		}
+		if key == "RPC_TRANSIT_secondary-acl-token" {
+			metadata = 17
+		}
+		if metadata > 0 && metadata <= headerBlockMetadataFields {
+			b.setMetadata(int(metadata-1), binary.LittleEndian.Uint32(e[16:]), len(value))
+		}
+	}
+	b.seal()
+	return true
+}
+
 func (ti *transInfo) setShared(integer bool, id uint16, key, value string, deleted bool) bool {
 	if !ti.shared.set(integer, id, key, value, deleted) {
 		return false
@@ -356,7 +416,12 @@ func (ti *transInfo) EndIntBatch() {
 // SetStringRaw implements ttheader.RawHeaderSink.
 func (ti *transInfo) SetStringRaw(key, value []byte) {
 	if ti.shared != nil {
-		if ti.setShared(false, 0, view(key), view(value), false) {
+		if ti.shared.strIndex != nil {
+			if ti.setSharedIndexed(view(key), view(value)) {
+				return
+			}
+		} else if ti.setShared(false, 0, view(key), view(value), false) {
+			ti.maybeStartStrIndex()
 			return
 		}
 		ti.materialize()

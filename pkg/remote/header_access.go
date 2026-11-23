@@ -14,6 +14,7 @@ var headerMetadataSlot = [29]uint8{2: 12, 3: 1, 4: 3, 5: 5, 6: 2, 7: 4, 8: 6, 9:
 func (ti *transInfo) materialize() {
 	if ti.shared != nil {
 		s := ti.shared
+		s.strIndex = nil
 		s.sync()
 		if ti.intInfo == nil {
 			ti.intInfo = make(map[uint16]string)
@@ -350,6 +351,89 @@ func (a HeaderAccess) RangeString(visit func(string, string) bool) {
 	}
 }
 
+// RangeStringPrefix is RangeString restricted to keys that start with one of
+// the given prefixes. The shared block is inspected before cloning, so keys
+// that will be discarded do not allocate. Map-backed headers already own their
+// strings.
+func (a HeaderAccess) RangeStringPrefix(prefixes []string, visit func(string, string) bool) {
+	if ti, ok := a.info.(*transInfo); ok {
+		if ti.shared != nil {
+			s := ti.shared
+			s.sync()
+			strKind, _ := s.kinds()
+			for i := 0; i < s.block.count; i++ {
+				e := s.entry(i)
+				if binary.LittleEndian.Uint32(e[4:]) != 0 || binary.LittleEndian.Uint16(e) != strKind {
+					continue
+				}
+				key := s.span(e[8:])
+				if !hasAnyPrefix(key, prefixes) {
+					continue
+				}
+				if !visit(strings.Clone(key), strings.Clone(s.span(e[16:]))) {
+					return
+				}
+			}
+			return
+		}
+		for key, value := range ti.strInfo {
+			if hasAnyPrefix(key, prefixes) && !visit(key, value) {
+				return
+			}
+		}
+		return
+	}
+	if a.info == nil {
+		return
+	}
+	for key, value := range legacyStr(a.info) {
+		if hasAnyPrefix(key, prefixes) && !visit(key, value) {
+			return
+		}
+	}
+}
+
+func hasAnyPrefix(key string, prefixes []string) bool {
+	for _, prefix := range prefixes {
+		if strings.HasPrefix(key, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// AppendStringPairsOwned appends all active string headers to dst as
+// key/value pairs. Strings borrowed from the shared block are cloned so they
+// stay valid after the block is reused; map-backed strings are already owned.
+func (a HeaderAccess) AppendStringPairsOwned(dst []string) []string {
+	if ti, ok := a.info.(*transInfo); ok {
+		if ti.shared != nil {
+			s := ti.shared
+			s.sync()
+			strKind, _ := s.kinds()
+			for i := 0; i < s.block.count; i++ {
+				e := s.entry(i)
+				if binary.LittleEndian.Uint32(e[4:]) != 0 || binary.LittleEndian.Uint16(e) != strKind {
+					continue
+				}
+				dst = append(dst, strings.Clone(s.span(e[8:])), strings.Clone(s.span(e[16:])))
+			}
+			return dst
+		}
+		for key, value := range ti.strInfo {
+			dst = append(dst, key, value)
+		}
+		return dst
+	}
+	if a.info == nil {
+		return dst
+	}
+	for key, value := range legacyStr(a.info) {
+		dst = append(dst, key, value)
+	}
+	return dst
+}
+
 func (a HeaderAccess) EncodeTTHeader(ctx context.Context, p ttheader.EncodeParam, out bufiox.Writer) ([]byte, error) {
 	if ti, ok := a.info.(*transInfo); ok {
 		if ti.shared != nil {
@@ -372,6 +456,10 @@ func (a HeaderAccess) DecodeTTHeader(ctx context.Context, in bufiox.Reader) (tth
 				ti.materialize()
 			} else {
 				p, err := ttheader.DecodeTo(ctx, in, ti)
+				if ti.shared != nil {
+					// The temporary decode index never outlives one decode.
+					ti.shared.strIndex = nil
+				}
 				if err != nil {
 					if ti.shared != nil {
 						ti.shared.reset()
