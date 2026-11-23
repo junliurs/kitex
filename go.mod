@@ -48,3 +48,5 @@ require (
 	golang.org/x/arch v0.14.0 // indirect
 	golang.org/x/text v0.14.0 // indirect
 )
+
+replace github.com/bytedance/gopkg => github.com/junliurs/bytedance-gopkg v0.0.0-20261123000458-d29695b6974e
