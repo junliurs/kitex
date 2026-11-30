@@ -70,6 +70,7 @@ type UnaryCall struct {
 
 type UnaryWire struct {
 	Framed      bool
+	BareFramed  bool
 	SeqID       int32
 	ProtocolID  uint16
 	Flags       uint16
