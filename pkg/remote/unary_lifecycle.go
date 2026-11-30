@@ -146,14 +146,40 @@ func (c *UnaryCall) DialTimeout(network, address string, timeout time.Duration) 
 	return c.dialer.DialTimeout(network, address, timeout)
 }
 
+// CheckUnaryLifecycle validates the server-side lifecycle protocol. Clients may
+// additionally use bare Framed; see CheckUnaryLifecycleRole.
 func CheckUnaryLifecycle(ri rpcinfo.RPCInfo) error {
-	tp := ri.Config().TransportProtocol()
+	return CheckUnaryLifecycleRole(ri, Server)
+}
+
+// CheckUnaryLifecycleRole validates the protocol for the given message role.
+// Server lifecycle stays on TTHeader/TTHeaderFramed. Client lifecycle also
+// accepts bare Framed so a Framed client can be wired to MeshLib egress.
+func CheckUnaryLifecycleRole(ri rpcinfo.RPCInfo, role RPCRole) error {
+	if err := CheckUnaryLifecycleConfig(ri.Config().PayloadCodec(), ri.Config().TransportProtocol(), role); err != nil {
+		return err
+	}
 	m := ri.Invocation().MethodInfo()
-	if ri.Config().PayloadCodec() != serviceinfo.Thrift || (tp != transport.TTHeader && tp != transport.TTHeaderFramed) ||
-		(m != nil && (m.OneWay() || m.StreamingMode() != serviceinfo.StreamingNone)) {
+	if m != nil && (m.OneWay() || m.StreamingMode() != serviceinfo.StreamingNone) {
 		return ErrUnaryLifecycleProtocol
 	}
 	return nil
+}
+
+// CheckUnaryLifecycleConfig validates the client construction-time protocol
+// surface: Thrift payload and a lifecycle-capable transport for the role.
+func CheckUnaryLifecycleConfig(payloadCodec serviceinfo.PayloadCodec, tp transport.Protocol, role RPCRole) error {
+	if payloadCodec != serviceinfo.Thrift || !unaryLifecycleTransportAllowed(tp, role) {
+		return ErrUnaryLifecycleProtocol
+	}
+	return nil
+}
+
+func unaryLifecycleTransportAllowed(tp transport.Protocol, role RPCRole) bool {
+	if tp == transport.TTHeader || tp == transport.TTHeaderFramed {
+		return true
+	}
+	return role == Client && tp == transport.Framed
 }
 
 func RefreshUnaryRPCInfo(msg Message, conn net.Conn) {

@@ -150,9 +150,8 @@ func (kc *kClient) checkOptions() (err error) {
 		return errors.New("service name is required")
 	}
 	if kc.unaryLifecycle() != nil {
-		tp := kc.opt.Configs.TransportProtocol()
-		if kc.svcInfo.PayloadCodec != serviceinfo.Thrift || (tp != transport.TTHeader && tp != transport.TTHeaderFramed) {
-			return remote.ErrUnaryLifecycleProtocol
+		if err := remote.CheckUnaryLifecycleConfig(kc.svcInfo.PayloadCodec, kc.opt.Configs.TransportProtocol(), remote.Client); err != nil {
+			return err
 		}
 		if kc.opt.Proxy != nil || kc.opt.WarmUpOption != nil {
 			return errors.New("unary lifecycle cannot be combined with a proxy or connection warmup")

@@ -3,6 +3,7 @@
 package remote
 
 import (
+	"errors"
 	"net"
 	"testing"
 
@@ -10,8 +11,47 @@ import (
 	"github.com/cloudwego/kitex/pkg/remote/transmeta"
 	"github.com/cloudwego/kitex/pkg/rpcinfo"
 	"github.com/cloudwego/kitex/pkg/rpcinfo/remoteinfo"
+	"github.com/cloudwego/kitex/pkg/serviceinfo"
 	"github.com/cloudwego/kitex/pkg/utils"
+	"github.com/cloudwego/kitex/transport"
 )
+
+func TestCheckUnaryLifecycleRole(t *testing.T) {
+	cases := []struct {
+		name    string
+		tp      transport.Protocol
+		role    RPCRole
+		wantErr bool
+	}{
+		{name: "client-ttheader", tp: transport.TTHeader, role: Client},
+		{name: "client-ttheader-framed", tp: transport.TTHeaderFramed, role: Client},
+		{name: "client-framed", tp: transport.Framed, role: Client},
+		{name: "client-grpc", tp: transport.GRPC, role: Client, wantErr: true},
+		{name: "server-ttheader", tp: transport.TTHeader, role: Server},
+		{name: "server-ttheader-framed", tp: transport.TTHeaderFramed, role: Server},
+		{name: "server-framed", tp: transport.Framed, role: Server, wantErr: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := rpcinfo.NewRPCConfig()
+			mutable := rpcinfo.AsMutableRPCConfig(cfg)
+			mutable.SetPayloadCodec(serviceinfo.Thrift)
+			mutable.SetTransportProtocol(tc.tp)
+			ri := rpcinfo.NewRPCInfo(nil, nil, rpcinfo.NewInvocation("", ""), cfg, nil)
+			defer rpcinfo.PutRPCInfo(ri)
+			err := CheckUnaryLifecycleRole(ri, tc.role)
+			if tc.wantErr {
+				if !errors.Is(err, ErrUnaryLifecycleProtocol) {
+					t.Fatalf("err = %v, want ErrUnaryLifecycleProtocol", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
 
 type unaryAddressConn struct {
 	net.Conn

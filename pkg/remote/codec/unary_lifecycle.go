@@ -8,7 +8,7 @@ import (
 )
 
 func (c *defaultCodec) PrepareUnaryWire(_ context.Context, msg remote.Message, call *remote.UnaryCall) error {
-	if err := remote.CheckUnaryLifecycle(msg.RPCInfo()); err != nil {
+	if err := remote.CheckUnaryLifecycleRole(msg.RPCInfo(), msg.RPCRole()); err != nil {
 		return err
 	}
 	// TODO: Provide payload bytes only when capture requests them.

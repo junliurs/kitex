@@ -242,7 +242,7 @@ func (c *defaultCodec) DecodeMeta(ctx context.Context, message remote.Message, i
 // DecodePayload decode payload
 func (c *defaultCodec) DecodePayload(ctx context.Context, message remote.Message, in remote.ByteBuffer) error {
 	if call := remote.UnaryCallFromContext(ctx); call != nil {
-		if err := remote.CheckUnaryLifecycle(message.RPCInfo()); err != nil {
+		if err := remote.CheckUnaryLifecycleRole(message.RPCInfo(), message.RPCRole()); err != nil {
 			return err
 		}
 		defer func() {

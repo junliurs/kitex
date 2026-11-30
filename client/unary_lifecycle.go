@@ -108,7 +108,7 @@ func (kc *kClient) unaryLifecycleEndpoint(pipe remote.ClientTransHandler) (endpo
 	}
 	return func(ctx context.Context, request, response any) (err error) {
 		ri := rpcinfo.GetRPCInfo(ctx)
-		if err = remote.CheckUnaryLifecycle(ri); err != nil {
+		if err = remote.CheckUnaryLifecycleRole(ri, remote.Client); err != nil {
 			return err
 		}
 		call := remote.NewUnaryCall(kc.opt.RemoteOpt.UnaryLifecycle)

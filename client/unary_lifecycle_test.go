@@ -113,6 +113,10 @@ func startUnaryServer(t testing.TB, h *unaryHooks, extra ...server.Option) (stri
 }
 
 func unaryClient(t testing.TB, addr string, h *unaryHooks, opts ...client.Option) testservice.Client {
+	return unaryClientWithProtocol(t, addr, h, transport.TTHeaderFramed, opts...)
+}
+
+func unaryClientWithProtocol(t testing.TB, addr string, h *unaryHooks, tp transport.Protocol, opts ...client.Option) testservice.Client {
 	t.Helper()
 	prepare := h.prepare
 	h.prepare = func(ctx context.Context, c *remote.UnaryCall) error {
@@ -122,7 +126,7 @@ func unaryClient(t testing.TB, addr string, h *unaryHooks, opts ...client.Option
 		}
 		return nil
 	}
-	base := []client.Option{client.WithUnaryLifecycle(h), client.WithTransportProtocol(transport.TTHeaderFramed), client.WithRPCTimeout(time.Second)}
+	base := []client.Option{client.WithUnaryLifecycle(h), client.WithTransportProtocol(tp), client.WithRPCTimeout(time.Second)}
 	cli, err := testservice.NewClient("meshlib.test", append(base, opts...)...)
 	if err != nil {
 		t.Fatal(err)
@@ -708,9 +712,21 @@ func TestUnaryLifecycleRetry(t *testing.T) {
 }
 
 func TestUnaryLifecycleRejectProtocol(t *testing.T) {
-	_, err := testservice.NewClient("unsupported", client.WithUnaryLifecycle(&unaryHooks{}), client.WithTransportProtocol(transport.Framed))
+	_, err := testservice.NewClient("unsupported", client.WithUnaryLifecycle(&unaryHooks{}), client.WithTransportProtocol(transport.GRPC))
 	if !errors.Is(err, remote.ErrUnaryLifecycleProtocol) {
 		t.Fatal(err)
+	}
+}
+
+func TestUnaryLifecycleFramedClient(t *testing.T) {
+	addr, _ := startUnaryServer(t, nil)
+	cli := unaryClientWithProtocol(t, addr, &unaryHooks{}, transport.Framed)
+	resp, err := cli.EchoPingPong(context.Background(), &kt.Request{Message: "framed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Message != "echo:framed" {
+		t.Fatalf("response = %q", resp.Message)
 	}
 }
 
