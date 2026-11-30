@@ -64,6 +64,7 @@ type UnaryCall struct {
 	MetaPrepared                    bool
 	Started                         bool
 	Finished                        bool
+	NoTTHeaderTimestamp             bool
 	Lifecycle                       UnaryLifecycle
 	dialer                          Dialer
 }
@@ -157,7 +158,17 @@ func CheckUnaryLifecycle(ri rpcinfo.RPCInfo) error {
 // Server lifecycle stays on TTHeader/TTHeaderFramed. Client lifecycle also
 // accepts bare Framed so a Framed client can be wired to MeshLib egress.
 func CheckUnaryLifecycleRole(ri rpcinfo.RPCInfo, role RPCRole) error {
-	if err := CheckUnaryLifecycleConfig(ri.Config().PayloadCodec(), ri.Config().TransportProtocol(), role); err != nil {
+	cfg := ri.Config()
+	tp := cfg.TransportProtocol()
+	if tp == transport.TTHeaderFramed && cfg.PayloadCodec() == serviceinfo.Thrift {
+		// Fast path for the default MeshLib lifecycle protocol.
+		m := ri.Invocation().MethodInfo()
+		if m == nil || (!m.OneWay() && m.StreamingMode() == serviceinfo.StreamingNone) {
+			return nil
+		}
+		return ErrUnaryLifecycleProtocol
+	}
+	if err := CheckUnaryLifecycleConfig(cfg.PayloadCodec(), tp, role); err != nil {
 		return err
 	}
 	m := ri.Invocation().MethodInfo()
