@@ -65,7 +65,11 @@ type UnaryCall struct {
 	Started                         bool
 	Finished                        bool
 	NoTTHeaderTimestamp             bool
-	Lifecycle                       UnaryLifecycle
+	// DeclaredProtocol is the client transport protocol from the original
+	// config. ClientPrepare may change the effective wire protocol; the
+	// response lifecycle check must use the declared protocol instead.
+	DeclaredProtocol transport.Protocol
+	Lifecycle        UnaryLifecycle
 	dialer                          Dialer
 }
 
@@ -158,8 +162,14 @@ func CheckUnaryLifecycle(ri rpcinfo.RPCInfo) error {
 // Server lifecycle stays on TTHeader/TTHeaderFramed. Client lifecycle also
 // accepts bare Framed so a Framed client can be wired to MeshLib egress.
 func CheckUnaryLifecycleRole(ri rpcinfo.RPCInfo, role RPCRole) error {
+	return CheckUnaryLifecycleRoleProtocol(ri, ri.Config().TransportProtocol(), role)
+}
+
+// CheckUnaryLifecycleRoleProtocol validates the given protocol for the message
+// role. Callers that changed the effective wire protocol can pass the client's
+// declared protocol here so the response decode keeps the original gate.
+func CheckUnaryLifecycleRoleProtocol(ri rpcinfo.RPCInfo, tp transport.Protocol, role RPCRole) error {
 	cfg := ri.Config()
-	tp := cfg.TransportProtocol()
 	if tp == transport.TTHeaderFramed && cfg.PayloadCodec() == serviceinfo.Thrift {
 		// Fast path for the default MeshLib lifecycle protocol.
 		m := ri.Invocation().MethodInfo()

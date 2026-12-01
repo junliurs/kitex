@@ -26,6 +26,7 @@ func TestCheckUnaryLifecycleRole(t *testing.T) {
 		{name: "client-ttheader", tp: transport.TTHeader, role: Client},
 		{name: "client-ttheader-framed", tp: transport.TTHeaderFramed, role: Client},
 		{name: "client-framed", tp: transport.Framed, role: Client},
+		{name: "client-pure-payload", tp: transport.PurePayload, role: Client, wantErr: true},
 		{name: "client-grpc", tp: transport.GRPC, role: Client, wantErr: true},
 		{name: "server-ttheader", tp: transport.TTHeader, role: Server},
 		{name: "server-ttheader-framed", tp: transport.TTHeaderFramed, role: Server},
@@ -50,6 +51,23 @@ func TestCheckUnaryLifecycleRole(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestCheckUnaryLifecycleRoleProtocolUsesDeclared(t *testing.T) {
+	cfg := rpcinfo.NewRPCConfig()
+	mutable := rpcinfo.AsMutableRPCConfig(cfg)
+	mutable.SetPayloadCodec(serviceinfo.Thrift)
+	// The response decode may have rewritten the config to the effective wire
+	// protocol; the declared TTHeader must still pass the client gate.
+	mutable.SetTransportProtocol(transport.PurePayload)
+	ri := rpcinfo.NewRPCInfo(nil, nil, rpcinfo.NewInvocation("", ""), cfg, nil)
+	defer rpcinfo.PutRPCInfo(ri)
+	if err := CheckUnaryLifecycleRoleProtocol(ri, transport.TTHeader, Client); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckUnaryLifecycleRoleProtocol(ri, transport.PurePayload, Client); !errors.Is(err, ErrUnaryLifecycleProtocol) {
+		t.Fatalf("declared PurePayload err = %v, want ErrUnaryLifecycleProtocol", err)
 	}
 }
 

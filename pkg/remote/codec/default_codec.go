@@ -242,7 +242,14 @@ func (c *defaultCodec) DecodeMeta(ctx context.Context, message remote.Message, i
 // DecodePayload decode payload
 func (c *defaultCodec) DecodePayload(ctx context.Context, message remote.Message, in remote.ByteBuffer) error {
 	if call := remote.UnaryCallFromContext(ctx); call != nil {
-		if err := remote.CheckUnaryLifecycleRole(message.RPCInfo(), message.RPCRole()); err != nil {
+		tp := message.RPCInfo().Config().TransportProtocol()
+		if message.RPCRole() == remote.Client && call.DeclaredProtocol != 0 {
+			// The adapter may have changed the effective egress protocol (for
+			// example TTHeader drained to PurePayload). The lifecycle gate
+			// still applies to the protocol the client declared.
+			tp = call.DeclaredProtocol
+		}
+		if err := remote.CheckUnaryLifecycleRoleProtocol(message.RPCInfo(), tp, message.RPCRole()); err != nil {
 			return err
 		}
 		defer func() {
