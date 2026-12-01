@@ -16,6 +16,8 @@ import (
 	"github.com/cloudwego/kitex/transport"
 )
 
+// ErrUnaryLifecycleProtocol reports a call the unary lifecycle cannot carry. Framed Thrift
+// without TTHeader is admitted per call for upstreams that do not accept TTHeader.
 var ErrUnaryLifecycleProtocol = errors.New("unary lifecycle requires TTHeader Thrift unary and the default codec")
 
 type UnaryLifecycle interface {
@@ -149,7 +151,7 @@ func (c *UnaryCall) DialTimeout(network, address string, timeout time.Duration) 
 func CheckUnaryLifecycle(ri rpcinfo.RPCInfo) error {
 	tp := ri.Config().TransportProtocol()
 	m := ri.Invocation().MethodInfo()
-	if ri.Config().PayloadCodec() != serviceinfo.Thrift || (tp != transport.TTHeader && tp != transport.TTHeaderFramed) ||
+	if ri.Config().PayloadCodec() != serviceinfo.Thrift || (tp != transport.TTHeader && tp != transport.TTHeaderFramed && tp != transport.Framed) ||
 		(m != nil && (m.OneWay() || m.StreamingMode() != serviceinfo.StreamingNone)) {
 		return ErrUnaryLifecycleProtocol
 	}
