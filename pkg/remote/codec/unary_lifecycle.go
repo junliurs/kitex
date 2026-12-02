@@ -15,7 +15,6 @@ func (c *defaultCodec) PrepareUnaryWire(_ context.Context, msg remote.Message, c
 	tp := msg.RPCInfo().Config().TransportProtocol()
 	wire := remote.UnaryWire{
 		Framed:      tp&transport.Framed != 0,
-		BareFramed:  tp == transport.Framed,
 		SeqID:       msg.RPCInfo().Invocation().SeqID(),
 		ProtocolID:  uint16(getProtocolID(msg.RPCInfo().Config().PayloadCodec())),
 		Flags:       uint16(getFlags(msg)),

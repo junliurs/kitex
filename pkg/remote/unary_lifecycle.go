@@ -64,7 +64,6 @@ type UnaryCall struct {
 	MetaPrepared                    bool
 	Started                         bool
 	Finished                        bool
-	NoTTHeaderTimestamp             bool
 	// DeclaredProtocol is the client transport protocol from the original
 	// config. ClientPrepare may change the effective wire protocol; the
 	// response lifecycle check must use the declared protocol instead.
@@ -75,7 +74,6 @@ type UnaryCall struct {
 
 type UnaryWire struct {
 	Framed      bool
-	BareFramed  bool
 	SeqID       int32
 	ProtocolID  uint16
 	Flags       uint16
