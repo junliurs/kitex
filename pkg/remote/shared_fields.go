@@ -364,7 +364,7 @@ func (ti *transInfo) SetIntRaw(id uint16, value []byte) {
 		if ti.setShared(true, id, "", view(value), false) {
 			return
 		}
-		ti.materialize()
+		panic(sharedHeaderFull)
 	}
 	ti.SetInt(id, string(value))
 }
@@ -376,28 +376,22 @@ func (ti *transInfo) BeginIntBatch() {
 	}
 }
 
-// AddIntRaw implements ttheader.BatchRawHeaderSink. If the shared block cannot
-// take the entry, the partial batch is sealed, materialized, and the rest of
-// the block continues through the map path.
+// AddIntRaw implements ttheader.BatchRawHeaderSink.
 func (ti *transInfo) AddIntRaw(id uint16, value []byte) {
 	if ti.shared != nil && ti.shared.intBatch {
 		if ti.shared.addIntRaw(id, view(value)) {
 			return
 		}
 		ti.shared.endIntBatch()
-		ti.materialize()
+		panic(sharedHeaderFull)
 	}
 	ti.SetInt(id, string(value))
 }
 
 // EndIntBatch implements ttheader.BatchRawHeaderSink.
 func (ti *transInfo) EndIntBatch() {
-	if ti.shared == nil {
-		return
-	}
-	if !ti.shared.endIntBatch() {
-		ti.materialize()
-		return
+	if ti.shared != nil && !ti.shared.endIntBatch() {
+		panic(sharedHeaderFull)
 	}
 }
 
@@ -405,14 +399,14 @@ func (ti *transInfo) EndIntBatch() {
 func (ti *transInfo) SetStringRaw(key, value []byte) {
 	if ti.shared != nil {
 		if ti.shared.strIndex != nil {
-			if ti.setSharedIndexed(view(key), view(value)) {
+			if ti.shared.setIndexed(view(key), view(value), ti.shared.strIndex) {
 				return
 			}
 		} else if ti.setShared(false, 0, view(key), view(value), false) {
 			ti.maybeStartStrIndex()
 			return
 		}
-		ti.materialize()
+		panic(sharedHeaderFull)
 	}
 	ti.SetString(string(key), string(value))
 }

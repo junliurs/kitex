@@ -128,12 +128,9 @@ func TestNativeBlockResponseKindsAndReuse(t *testing.T) {
 	if nativeBlockMetadata(h, 1) != "callee" || nativeBlockEntries(data)[0] != (nativeBlockEntry{3, 6, 0, "", "callee"}) {
 		t.Fatal("reused block content")
 	}
-	_ = ti.TransIntInfo()
-	if h.Int(6) != "callee" {
-		t.Fatal("materialized map lost value")
-	}
-	if data, _ = h.NativeBlock(); data != nil {
-		t.Fatal("materialized headers kept exposing a block")
+	expectLegacyPanic(t, func() { _ = ti.TransIntInfo() })
+	if h.Int(6) != "callee" || !h.SharedFields() {
+		t.Fatal("legacy access changed the shared block")
 	}
 }
 
@@ -187,9 +184,9 @@ func TestNativeBlockPinnedOnceAndReleasedWithOwner(t *testing.T) {
 	if &grown[0] == &first[0] || !ti.sharedBuffer.block.grown || ti.sharedBuffer.block.pins != pins {
 		t.Fatal("growth did not keep both blocks under the same pins")
 	}
-	_ = ti.TransIntInfo()
+	expectLegacyPanic(t, func() { _ = ti.TransIntInfo() })
 	if !ti.sharedBuffer.block.grown || &ti.sharedBuffer.block.data[0] != &grown[0] {
-		t.Fatal("materialization released blocks that native may still borrow")
+		t.Fatal("legacy map call released blocks that native may still borrow")
 	}
 	ti.zero()
 	h = enableShared(ti, false)

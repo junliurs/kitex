@@ -81,7 +81,7 @@ const (
 type ttHeader struct{}
 
 func (t ttHeader) encode(ctx context.Context, message remote.Message, out remote.ByteBuffer) (totalLenField []byte, err error) {
-	headers := remote.AccessHeaders(message.TransInfo())
+	headers := remote.Headers(message)
 	if totalLenField, err = headers.EncodeTTHeader(ctx, ttheader.EncodeParam{
 		Flags:      getFlags(message),
 		SeqID:      message.RPCInfo().Invocation().SeqID(),
@@ -93,7 +93,7 @@ func (t ttHeader) encode(ctx context.Context, message remote.Message, out remote
 }
 
 func (t ttHeader) decode(ctx context.Context, message remote.Message, in remote.ByteBuffer) (err error) {
-	param, err := remote.AccessHeaders(message.TransInfo()).DecodeTTHeader(ctx, in)
+	param, err := remote.Headers(message).DecodeTTHeader(ctx, in)
 	if err != nil {
 		return perrors.NewProtocolError(err)
 	}
@@ -222,7 +222,7 @@ func (m meshHeader) decode(ctx context.Context, message remote.Message, in remot
 // but metahandlers are executed after payloadDecode, we don't know from_info when error happen in payloadDecode.
 // So 'fillBasicInfoOfTTHeader' is just for getting more info to output log when decode error happen.
 func fillBasicInfoOfTTHeader(msg remote.Message) {
-	headers := remote.AccessHeaders(msg.TransInfo())
+	headers := remote.Headers(msg)
 	if msg.RPCRole() == remote.Server {
 		fi := rpcinfo.AsMutableEndpointInfo(msg.RPCInfo().From())
 		if fi != nil {

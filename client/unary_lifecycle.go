@@ -115,8 +115,8 @@ func (kc *kClient) unaryLifecycleEndpoint(pipe remote.ClientTransHandler) (endpo
 		actx := remote.NewAttemptContext(ctx, call, 0)
 		defer actx.Close()
 		ctx = actx
-		call.Request = remote.NewMessage(request, ri, remote.Call, remote.Client)
-		call.Response = remote.NewMessage(response, ri, remote.Reply, remote.Client)
+		call.Request = remote.NewMessageWithSharedHeaders(request, ri, remote.Call, remote.Client, remote.UsesSharedHeaders(kc.opt.RemoteOpt.UnaryLifecycle))
+		call.Response = remote.NewMessageWithSharedHeaders(response, ri, remote.Reply, remote.Client, remote.UsesSharedHeaders(kc.opt.RemoteOpt.UnaryLifecycle))
 		call.Request.SetPayloadCodec(kc.opt.RemoteOpt.PayloadCodec)
 		handedOff := false
 		defer func() {

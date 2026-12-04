@@ -80,9 +80,9 @@ func TestSharedFieldsIntBatchFixedDynamicDuplicate(t *testing.T) {
 	}
 	wantInts := map[uint16]string{3: "caller", 9: "second", 65535: "extension", 11: ""}
 	wantStrs := map[string]string{"opaque": "value"}
-	gotInts, gotStrs := ti.TransIntInfo(), ti.TransStrInfo()
+	gotInts, gotStrs := snapshotHeaderMaps(h)
 	if !reflect.DeepEqual(gotInts, wantInts) || !reflect.DeepEqual(gotStrs, wantStrs) {
-		t.Fatalf("legacy maps: %+v %+v", gotInts, gotStrs)
+		t.Fatalf("decoded headers: %+v %+v", gotInts, gotStrs)
 	}
 
 	// Deletion after a batch decode must disappear from the re-encoded wire.
@@ -111,31 +111,18 @@ func TestSharedFieldsIntBatchFixedDynamicDuplicate(t *testing.T) {
 	}
 }
 
-// A value above the block limit must seal the partial batch, materialize what
-// already landed, and continue through the map path.
-func TestSharedFieldsIntBatchCapacityFallback(t *testing.T) {
+// A value larger than the native block and TTHeader field limits is rejected.
+func TestSharedFieldsIntBatchCapacityLimit(t *testing.T) {
 	ti := newTransInfo().(*transInfo)
-	h := AccessHeaders(ti)
-	ti.shared = &sharedFields{}
-	huge := bytes.Repeat([]byte("x"), (16<<20)+1)
+	h := enableShared(ti, false)
 	ti.BeginIntBatch()
 	ti.AddIntRaw(3, []byte("caller"))
-	ti.AddIntRaw(9, huge)
-	ti.AddIntRaw(11, []byte("after"))
-	ti.EndIntBatch()
-
-	if ti.shared != nil {
-		t.Fatal("expected materialize after batch capacity failure")
-	}
-	if got := h.Int(3); got != "caller" {
-		t.Fatalf("prefix entry lost: %q", got)
-	}
-	if got := h.Int(9); len(got) != len(huge) || got[:4] != "xxxx" {
-		t.Fatalf("overflow entry wrong length %d", len(got))
-	}
-	if got := h.Int(11); got != "after" {
-		t.Fatalf("post-fallback entry lost: %q", got)
-	}
+	defer func() {
+		if r := recover(); r != sharedHeaderFull || !h.SharedFields() || ti.intInfo != nil || ti.strInfo != nil {
+			t.Fatalf("oversize value panic = %v, shared = %v", r, h.SharedFields())
+		}
+	}()
+	ti.AddIntRaw(9, bytes.Repeat([]byte("x"), (16<<20)+1))
 }
 
 // A truncated batch must not leave partial values behind.
@@ -148,8 +135,7 @@ func TestSharedFieldsIntBatchMalformed(t *testing.T) {
 	broken := wire[:len(wire)-2]
 
 	ti := newTransInfo().(*transInfo)
-	h := AccessHeaders(ti)
-	ti.shared = &sharedFields{}
+	h := enableShared(ti, false)
 	if _, err := h.DecodeTTHeader(context.Background(), bufiox.NewBytesReader(broken)); err == nil {
 		t.Fatal("expected decode error")
 	}
@@ -159,8 +145,8 @@ func TestSharedFieldsIntBatchMalformed(t *testing.T) {
 	if got, ok := h.StringValue("opaque"); ok {
 		t.Fatalf("partial string survived failed decode: %q", got)
 	}
-	if ints, strs := ti.TransIntInfo(), ti.TransStrInfo(); len(ints) != 0 || len(strs) != 0 {
-		t.Fatalf("failed decode left maps: %+v %+v", ints, strs)
+	if !h.SharedFields() || ti.intInfo != nil || ti.strInfo != nil || accessLen(h) != 0 {
+		t.Fatal("failed decode kept partial fields or allocated a map")
 	}
 }
 

@@ -19,6 +19,12 @@ import (
 
 var ErrUnaryLifecycleProtocol = errors.New("unary lifecycle requires TTHeader Thrift unary and the default codec")
 
+// UsesSharedHeaders reports whether a configured unary lifecycle requires the native block.
+func UsesSharedHeaders(h UnaryLifecycle) bool {
+	s, ok := h.(interface{ UsesSharedHeaders() bool })
+	return ok && s.UsesSharedHeaders()
+}
+
 type UnaryLifecycle interface {
 	ClientPrepare(context.Context, *UnaryCall) error
 	ClientFinish(context.Context, *UnaryCall) error
@@ -203,7 +209,7 @@ func unaryLifecycleTransportAllowed(tp transport.Protocol, role RPCRole) bool {
 
 func RefreshUnaryRPCInfo(msg Message, conn net.Conn) {
 	ri := msg.RPCInfo()
-	headers := AccessHeaders(msg.TransInfo())
+	headers := Headers(msg)
 	endpoint := ri.To()
 	if msg.RPCRole() == Server {
 		endpoint = ri.From()

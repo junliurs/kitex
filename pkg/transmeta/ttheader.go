@@ -58,7 +58,7 @@ func (ch *clientTTHeaderHandler) WriteMeta(ctx context.Context, msg remote.Messa
 	ri := msg.RPCInfo()
 	writeClientIntHeadersTo(msg)
 	if idlSvcName := getIDLSvcName(ri); idlSvcName != "" {
-		remote.AccessHeaders(msg.TransInfo()).SetString(transmeta.HeaderIDLServiceName, idlSvcName)
+		remote.Headers(msg).SetString(transmeta.HeaderIDLServiceName, idlSvcName)
 	}
 	return ctx, nil
 }
@@ -87,7 +87,7 @@ func (ch *clientTTHeaderHandler) ReadMeta(ctx context.Context, msg remote.Messag
 		return ctx, nil
 	}
 	ri := msg.RPCInfo()
-	headers := remote.AccessHeaders(msg.TransInfo())
+	headers := remote.Headers(msg)
 
 	bizErr, err := parseBizStatusErr(headers.String)
 	if err != nil {
@@ -132,7 +132,7 @@ func (sh *serverTTHeaderHandler) ReadMeta(ctx context.Context, msg remote.Messag
 		return ctx, nil
 	}
 	ri := msg.RPCInfo()
-	headers := remote.AccessHeaders(msg.TransInfo())
+	headers := remote.Headers(msg)
 
 	ci := rpcinfo.AsMutableEndpointInfo(ri.From())
 	if ci != nil {
@@ -159,7 +159,7 @@ func (sh *serverTTHeaderHandler) WriteMeta(ctx context.Context, msg remote.Messa
 		return ctx, nil
 	}
 	ri := msg.RPCInfo()
-	h := remote.AccessHeaders(msg.TransInfo())
+	h := remote.Headers(msg)
 	h.SetInt(transmeta.MsgType, strconv.Itoa(int(msg.MessageType())))
 	if bizErr := ri.Invocation().BizStatusErr(); bizErr != nil {
 		h.SetString(bizStatus, strconv.Itoa(int(bizErr.BizStatusCode())))

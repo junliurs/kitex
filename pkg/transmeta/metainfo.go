@@ -80,11 +80,11 @@ func (mi *metainfoClientHandler) ReadMeta(ctx context.Context, recvMsg remote.Me
 	if !metainfo.HasBackwardValues(ctx) {
 		return ctx, nil
 	}
-	if info := recvMsg.TransInfo(); info != nil {
+	if headers := remote.Headers(recvMsg); headers.Available() {
 		// Collect owned key/value pairs and hand them to the receiver with one
 		// lock, instead of building a temporary map and hashing every key.
 		var small [16]string
-		pairs := remote.AccessHeaders(info).AppendStringPairsOwned(small[:0])
+		pairs := headers.AppendStringPairsOwned(small[:0])
 		if len(pairs) > 0 {
 			metainfo.SetBackwardValues(ctx, pairs...)
 		}
@@ -95,7 +95,16 @@ func (mi *metainfoClientHandler) ReadMeta(ctx context.Context, recvMsg remote.Me
 type metainfoServerHandler struct{}
 
 func (mi *metainfoServerHandler) ReadMeta(ctx context.Context, recvMsg remote.Message) (context.Context, error) {
-	if kvs := metainfoHeaderValues(recvMsg.TransInfo(), true); len(kvs) > 0 {
+	headers := remote.Headers(recvMsg)
+	if !headers.SharedFields() {
+		if headers.Available() {
+			if kvs := recvMsg.TransInfo().TransStrInfo(); len(kvs) > 0 {
+				ctx = metainfo.SetMetaInfoFromMap(ctx, kvs)
+			}
+		}
+		return metainfo.WithBackwardValuesToSend(ctx), nil
+	}
+	if kvs := metaStringValues(recvMsg.TransInfo(), true); len(kvs) > 0 {
 		ctx = metainfo.SetMetaInfoFromMap(ctx, kvs)
 	}
 	ctx = metainfo.WithBackwardValuesToSend(ctx)
@@ -138,8 +147,4 @@ func (mi *metainfoServerHandler) WriteMeta(ctx context.Context, sendMsg remote.M
 	}
 
 	return ctx, nil
-}
-
-func metainfoHeaderValues(info remote.TransInfo, forward bool) map[string]string {
-	return metaStringValues(info, forward)
 }

@@ -26,14 +26,16 @@ import (
 )
 
 var (
-	messagePool      sync.Pool
-	transInfoPool    sync.Pool
-	emptyServiceInfo serviceinfo.ServiceInfo
+	messagePool         sync.Pool
+	transInfoPool       sync.Pool
+	sharedTransInfoPool sync.Pool
+	emptyServiceInfo    serviceinfo.ServiceInfo
 )
 
 func init() {
 	messagePool.New = newMessage
 	transInfoPool.New = newTransInfo
+	sharedTransInfoPool.New = func() interface{} { return &transInfo{sharedBuffer: new(sharedFields)} }
 }
 
 // MessageType indicates the type of message.
@@ -111,14 +113,25 @@ type Message interface {
 
 // NewMessage creates a new Message using the given info.
 func NewMessage(data interface{}, ri rpcinfo.RPCInfo, msgType MessageType, rpcRole RPCRole) Message {
+	return NewMessageWithSharedHeaders(data, ri, msgType, rpcRole, false)
+}
+
+// NewMessageWithSharedHeaders constructs a message for the selected unary transport.
+// Only eligible Thrift messages passed to the native lifecycle use the shared block.
+func NewMessageWithSharedHeaders(data interface{}, ri rpcinfo.RPCInfo, msgType MessageType, rpcRole RPCRole, shared bool) Message {
 	msg := messagePool.Get().(*message)
 	msg.data = data
 	msg.rpcInfo = ri
 	msg.msgType = msgType
 	msg.rpcRole = rpcRole
-	ti := transInfoPool.Get().(*transInfo)
-	initTransInfo(ti, ri, msgType)
-	msg.transInfo = ti
+	if shared && proxylessArrayMessage(ri, msgType) {
+		ti := sharedTransInfoPool.Get().(*transInfo)
+		ti.shared = ti.sharedBuffer
+		ti.shared.response = msgType == Reply || msgType == Exception
+		msg.transInfo = ti
+	} else {
+		msg.transInfo = transInfoPool.Get().(*transInfo)
+	}
 	return msg
 }
 
@@ -140,7 +153,7 @@ type message struct {
 	rpcRole      RPCRole
 	compressType CompressType
 	payloadSize  int
-	transInfo    TransInfo
+	transInfo    *transInfo
 	tags         map[string]interface{}
 	payloadCodec PayloadCodec
 }
@@ -202,6 +215,9 @@ func (m *message) RPCRole() RPCRole {
 
 // TransInfo implements the Message interface.
 func (m *message) TransInfo() TransInfo {
+	if m.transInfo == nil {
+		return nil
+	}
 	return m.transInfo
 }
 
@@ -266,15 +282,18 @@ func (ti *transInfo) zero() {
 }
 
 func (ti *transInfo) TransIntInfo() map[uint16]string {
-	ti.materialize()
+	ti.ensureMaps()
 	return ti.intInfo
 }
 
 func (ti *transInfo) PutTransIntInfo(kvInfo map[uint16]string) {
+	if ti.shared != nil {
+		panic(legacyHeaderPanic)
+	}
 	if kvInfo == nil {
 		return
 	}
-	ti.materialize()
+	ti.ensureMaps()
 	if len(ti.intInfo) == 0 {
 		ti.intInfo = kvInfo
 	} else {
@@ -285,15 +304,18 @@ func (ti *transInfo) PutTransIntInfo(kvInfo map[uint16]string) {
 }
 
 func (ti *transInfo) TransStrInfo() map[string]string {
-	ti.materialize()
+	ti.ensureMaps()
 	return ti.strInfo
 }
 
 func (ti *transInfo) PutTransStrInfo(kvInfo map[string]string) {
+	if ti.shared != nil {
+		panic(legacyHeaderPanic)
+	}
 	if kvInfo == nil {
 		return
 	}
-	ti.materialize()
+	ti.ensureMaps()
 	if len(ti.strInfo) == 0 {
 		ti.strInfo = kvInfo
 	} else {
@@ -306,5 +328,9 @@ func (ti *transInfo) PutTransStrInfo(kvInfo map[string]string) {
 // Recycle is used to recycle the transInfo.
 func (ti *transInfo) Recycle() {
 	ti.zero()
-	transInfoPool.Put(ti)
+	if ti.sharedBuffer != nil {
+		sharedTransInfoPool.Put(ti)
+	} else {
+		transInfoPool.Put(ti)
+	}
 }

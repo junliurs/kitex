@@ -127,11 +127,10 @@ func fillRPCInfoBeforeValidate(ctx context.Context, message remote.Message) cont
 	if ri == nil {
 		return ctx
 	}
-	transInfo := message.TransInfo()
-	if transInfo == nil {
+	headers := remote.Headers(message)
+	if !headers.Available() {
 		return ctx
 	}
-	headers := remote.AccessHeaders(transInfo)
 	from := rpcinfo.AsMutableEndpointInfo(ri.From())
 	if from != nil {
 		if v := headers.Int(transmeta.FromService); v != "" {

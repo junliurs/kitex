@@ -11,33 +11,14 @@ import (
 
 var headerMetadataSlot = [29]uint8{2: 12, 3: 1, 4: 3, 5: 5, 6: 2, 7: 4, 8: 6, 9: 9, 10: 10, 11: 13, 14: 14, 16: 19, 19: 20, 20: 8, 21: 18, 24: 15, 25: 21, 26: 11, 28: 7}
 
-func (ti *transInfo) materialize() {
-	if ti.shared != nil {
-		s := ti.shared
-		s.strIndex = nil
-		s.sync()
-		if ti.intInfo == nil {
-			ti.intInfo = make(map[uint16]string)
-		}
-		if ti.strInfo == nil {
-			ti.strInfo = make(map[string]string)
-		}
-		_, intKind := s.kinds()
-		for i := 0; i < s.block.count; i++ {
-			e := s.entry(i)
-			if binary.LittleEndian.Uint32(e[4:]) != 0 {
-				continue
-			}
-			value := strings.Clone(s.span(e[16:]))
-			if binary.LittleEndian.Uint16(e) == intKind {
-				ti.intInfo[binary.LittleEndian.Uint16(e[2:])] = value
-			} else {
-				ti.strInfo[strings.Clone(s.span(e[8:]))] = value
-			}
-		}
-		ti.shared = nil
-	}
+const sharedHeaderFull = "kitex: transport header exceeds the native block limit"
 
+const legacyHeaderPanic = "kitex: Proxyless headers do not expose maps; use remote.Headers(msg)"
+
+func (ti *transInfo) ensureMaps() {
+	if ti.shared != nil {
+		panic(legacyHeaderPanic)
+	}
 	if ti.intInfo == nil {
 		ti.intInfo = make(map[uint16]string)
 	}
@@ -46,7 +27,19 @@ func (ti *transInfo) materialize() {
 	}
 }
 
+// HeaderAccess reads and writes transport headers using the active representation.
 type HeaderAccess struct{ info TransInfo }
+
+// Headers gives middleware the same header API on ordinary and Proxyless messages.
+func Headers(msg Message) HeaderAccess {
+	if msg == nil {
+		return HeaderAccess{}
+	}
+	return AccessHeaders(msg.TransInfo())
+}
+
+// Available reports whether the message provides transport headers.
+func (a HeaderAccess) Available() bool { return a.info != nil }
 
 func AccessHeaders(info TransInfo) HeaderAccess { return HeaderAccess{info: info} }
 
@@ -140,7 +133,7 @@ func (ti *transInfo) SetInt(id uint16, value string) {
 		if ti.setShared(true, id, "", value, false) {
 			return
 		}
-		ti.materialize()
+		panic(sharedHeaderFull)
 	}
 	if ti.intInfo == nil {
 		ti.intInfo = make(map[uint16]string)
@@ -153,7 +146,7 @@ func (ti *transInfo) SetString(key, value string) {
 		if ti.setShared(false, 0, key, value, false) {
 			return
 		}
-		ti.materialize()
+		panic(sharedHeaderFull)
 	}
 	if ti.strInfo == nil {
 		ti.strInfo = make(map[string]string)
@@ -167,7 +160,7 @@ func (a HeaderAccess) change(integer bool, id uint16, key, value string, deleted
 			if ti.setShared(integer, id, key, value, deleted) {
 				return
 			}
-			ti.materialize()
+			panic(sharedHeaderFull)
 		}
 		if integer {
 			if deleted {
@@ -450,32 +443,21 @@ func (a HeaderAccess) DecodeTTHeader(ctx context.Context, in bufiox.Reader) (tth
 	var p ttheader.DecodeParam
 	if ti, ok := a.info.(*transInfo); ok {
 		if ti.shared != nil {
-			if !ti.shared.empty() {
-				// A non-empty shared state keeps the decode-failure atomicity:
-				// degrade to the map path, which parses fresh and merges only on success.
-				ti.materialize()
-			} else {
-				p, err := ttheader.DecodeTo(ctx, in, ti)
-				if ti.shared != nil {
-					// The temporary decode index never outlives one decode.
-					ti.shared.strIndex = nil
-				}
-				if err != nil {
-					if ti.shared != nil {
-						ti.shared.reset()
-					} else {
-						// Shared storage was materialized mid-decode (int 32 with GDPR
-						// key); the partial map contents must not survive a failed decode.
-						for key := range ti.intInfo {
-							delete(ti.intInfo, key)
-						}
-						for key := range ti.strInfo {
-							delete(ti.strInfo, key)
-						}
-					}
-				}
-				return p, err
+			if ti.shared.empty() {
+				return ti.decodeShared(ctx, in)
 			}
+			// Commit the decoded values only after the full header validates.
+			pending := sharedTransInfoPool.Get().(*transInfo)
+			pending.shared = pending.sharedBuffer
+			pending.shared.response = ti.shared.response
+			defer pending.Recycle()
+			p, err := pending.decodeShared(ctx, in)
+			if err == nil {
+				tmp := AccessHeaders(pending)
+				tmp.RangeInt(func(k uint16, v string) bool { a.SetInt(k, v); return true })
+				tmp.RangeString(func(k, v string) bool { a.SetString(k, v); return true })
+			}
+			return p, err
 		}
 		intInfo, strInfo := ti.intInfo, ti.strInfo
 		reuse := len(intInfo) == 0 && len(strInfo) == 0
@@ -532,4 +514,15 @@ func (a HeaderAccess) DecodeTTHeader(ctx context.Context, in bufiox.Reader) (tth
 		}
 	}
 	return p, nil
+}
+
+// decodeShared fills the native block directly. The wire-block fast path is not
+// part of this baseline; DecodeTo writes through the raw sink one field at a time.
+func (ti *transInfo) decodeShared(ctx context.Context, in bufiox.Reader) (ttheader.DecodeParam, error) {
+	p, err := ttheader.DecodeTo(ctx, in, ti)
+	ti.shared.strIndex = nil
+	if err != nil {
+		ti.shared.reset()
+	}
+	return p, err
 }

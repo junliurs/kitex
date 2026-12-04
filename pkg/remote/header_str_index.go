@@ -115,10 +115,3 @@ func (ti *transInfo) maybeStartStrIndex() {
 	idx.rebuild(s)
 	s.strIndex = idx
 }
-
-func (ti *transInfo) setSharedIndexed(key, value string) bool {
-	if !ti.shared.setIndexed(key, value, ti.shared.strIndex) {
-		return false
-	}
-	return true
-}

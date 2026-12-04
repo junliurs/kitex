@@ -52,7 +52,7 @@ func TestSharedFieldsRoundTripAndOwnership(t *testing.T) {
 		if err != nil || !reflect.DeepEqual(decoded.IntInfo, ints) || !reflect.DeepEqual(decoded.StrInfo, strs) {
 			t.Fatalf("wire mismatch: %v %+v", err, decoded)
 		}
-		a, b := materializedMaps(h)
+		a, b := snapshotHeaderMaps(h)
 		if !reflect.DeepEqual(a, ints) || !reflect.DeepEqual(b, strs) {
 			t.Fatal("materialized maps differ")
 		}

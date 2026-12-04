@@ -1,11 +1,9 @@
-//go:build !proxyless
-
 package transmeta
 
 import "github.com/cloudwego/kitex/pkg/remote"
 
 func writeClientIntHeadersTo(msg remote.Message) {
-	headers := remote.AccessHeaders(msg.TransInfo())
+	headers := remote.Headers(msg)
 	if headers.SharedFields() {
 		writeClientIntHeaders(msg, headers.SetInt)
 		return

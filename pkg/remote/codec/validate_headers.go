@@ -1,11 +1,9 @@
-//go:build !proxyless
-
 package codec
 
 import "github.com/cloudwego/kitex/pkg/remote"
 
 func setValidatorString(msg remote.Message, key, value string) {
-	headers := remote.AccessHeaders(msg.TransInfo())
+	headers := remote.Headers(msg)
 	if headers.SharedFields() {
 		headers.SetString(key, value)
 		return
@@ -16,7 +14,7 @@ func setValidatorString(msg remote.Message, key, value string) {
 }
 
 func validatorString(msg remote.Message, key string) (string, bool) {
-	headers := remote.AccessHeaders(msg.TransInfo())
+	headers := remote.Headers(msg)
 	if headers.SharedFields() {
 		return headers.String(key), true
 	}

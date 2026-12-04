@@ -1,5 +1,3 @@
-//go:build !proxyless
-
 package remote
 
 func legacyInt(info TransInfo) map[uint16]string {

@@ -1,10 +1,8 @@
-//go:build !proxyless
-
 package remote
 
-import "github.com/cloudwego/kitex/pkg/rpcinfo"
-
-const ProxylessBuild = false
+// ProxylessBuild reports whether this Kitex supports the native header path.
+// Deprecated: use Headers(msg).SharedFields() to inspect a message.
+const ProxylessBuild = true
 
 // TransInfo contains transport information.
 type TransInfo interface {
@@ -18,5 +16,3 @@ type TransInfo interface {
 func newTransInfo() interface{} {
 	return &transInfo{}
 }
-
-func initTransInfo(ti *transInfo, ri rpcinfo.RPCInfo, msgType MessageType) {}

@@ -44,10 +44,11 @@ func NewDefaultSvrTransHandler(opt *remote.ServerOption, ext Extension) (remote.
 		}
 	}
 	svrHdlr := &svrTransHandler{
-		opt:         opt,
-		codec:       opt.Codec,
-		svcSearcher: opt.SvcSearcher,
-		ext:         ext,
+		opt:           opt,
+		sharedHeaders: remote.UsesSharedHeaders(opt.UnaryLifecycle),
+		codec:         opt.Codec,
+		svcSearcher:   opt.SvcSearcher,
+		ext:           ext,
 	}
 	if svrHdlr.opt.TracerCtl == nil {
 		// init TraceCtl when it is nil, or it will lead some unit tests panic
@@ -58,6 +59,7 @@ func NewDefaultSvrTransHandler(opt *remote.ServerOption, ext Extension) (remote.
 
 type svrTransHandler struct {
 	opt                *remote.ServerOption
+	sharedHeaders      bool
 	svcSearcher        remote.ServiceSearcher
 	inkHdlFunc         endpoint.Endpoint
 	codec              remote.Codec
@@ -147,7 +149,7 @@ func (t *svrTransHandler) Read(ctx context.Context, conn net.Conn, recvMsg remot
 	bufReader = t.ext.NewReadByteBuffer(ctx, conn, recvMsg)
 	if codec, ok := t.codec.(remote.MetaDecoder); ok {
 		if err = codec.DecodeMeta(ctx, recvMsg, bufReader); err == nil {
-			if t.opt.Profiler != nil && t.opt.ProfilerTransInfoTagging != nil && recvMsg.TransInfo() != nil {
+			if t.opt.Profiler != nil && t.opt.ProfilerTransInfoTagging != nil && remote.Headers(recvMsg).Available() {
 				var tags []string
 				ctx, tags = t.opt.ProfilerTransInfoTagging(ctx, recvMsg)
 				ctx = t.opt.Profiler.Tag(ctx, tags...)
@@ -258,7 +260,7 @@ func (t *svrTransHandler) OnRead(ctx context.Context, conn net.Conn) (err error)
 	}()
 	ctx = t.startTracer(ctx, ri)
 	ctx = t.startProfiler(ctx)
-	recvMsg = remote.NewMessage(nil, ri, remote.Call, remote.Server)
+	recvMsg = remote.NewMessageWithSharedHeaders(nil, ri, remote.Call, remote.Server, t.sharedHeaders)
 	if call != nil {
 		call.Request = recvMsg
 	}
@@ -279,14 +281,14 @@ func (t *svrTransHandler) OnRead(ctx context.Context, conn net.Conn) (err error)
 	// recvMsg.MessageType would be set to remote.Heartbeat in previous Read procedure
 	// if specified codec support heartbeat
 	if recvMsg.MessageType() == remote.Heartbeat {
-		sendMsg = remote.NewMessage(nil, ri, remote.Heartbeat, remote.Server)
+		sendMsg = remote.NewMessageWithSharedHeaders(nil, ri, remote.Heartbeat, remote.Server, t.sharedHeaders)
 	} else {
 		// reply processing
 		methodInfo := ri.Invocation().MethodInfo()
 		if methodInfo.OneWay() {
-			sendMsg = remote.NewMessage(nil, ri, remote.Reply, remote.Server)
+			sendMsg = remote.NewMessageWithSharedHeaders(nil, ri, remote.Reply, remote.Server, t.sharedHeaders)
 		} else {
-			sendMsg = remote.NewMessage(methodInfo.NewResult(), ri, remote.Reply, remote.Server)
+			sendMsg = remote.NewMessageWithSharedHeaders(methodInfo.NewResult(), ri, remote.Reply, remote.Server, t.sharedHeaders)
 		}
 
 		ctx, err = t.transPipe.OnMessage(ctx, recvMsg, sendMsg)
@@ -391,7 +393,7 @@ func (t *svrTransHandler) writeErrorReplyIfNeeded(
 	if !isTransErr {
 		return
 	}
-	errMsg := remote.NewMessage(transErr, ri, remote.Exception, remote.Server)
+	errMsg := remote.NewMessageWithSharedHeaders(transErr, ri, remote.Exception, remote.Server, t.sharedHeaders)
 	errMsg.SetPayloadCodec(t.opt.PayloadCodec)
 	if doOnMessage {
 		// if error happen before normal OnMessage, exec it to transfer header trans info into rpcinfo
