@@ -25,11 +25,11 @@ import (
 
 var (
 	// Binary protocol for bthrift.
-	Binary binaryProtocol
-	_      BTProtocol = binaryProtocol{}
+	Binary BinaryProtocol
+	_      BTProtocol = BinaryProtocol{}
 )
 
-type binaryProtocol struct{}
+type BinaryProtocol struct{}
 
 // SetSpanCache enable/disable binary protocol bytes/string allocator
 // Deprecated: use github.com/cloudwego/gopkg/protocol/thrift.SetSpanCache
@@ -37,191 +37,191 @@ func SetSpanCache(enable bool) {
 	gthrift.SetSpanCache(enable)
 }
 
-func (binaryProtocol) WriteMessageBegin(buf []byte, name string, typeID thrift.TMessageType, seqid int32) int {
+func (BinaryProtocol) WriteMessageBegin(buf []byte, name string, typeID thrift.TMessageType, seqid int32) int {
 	return gthrift.Binary.WriteMessageBegin(buf, name, gthrift.TMessageType(typeID), seqid)
 }
 
-func (binaryProtocol) WriteMessageEnd(buf []byte) int {
+func (BinaryProtocol) WriteMessageEnd(buf []byte) int {
 	return 0
 }
 
-func (binaryProtocol) WriteStructBegin(buf []byte, name string) int {
+func (BinaryProtocol) WriteStructBegin(buf []byte, name string) int {
 	return 0
 }
 
-func (binaryProtocol) WriteStructEnd(buf []byte) int {
+func (BinaryProtocol) WriteStructEnd(buf []byte) int {
 	return 0
 }
 
-func (binaryProtocol) WriteFieldBegin(buf []byte, name string, typeID thrift.TType, id int16) int {
+func (BinaryProtocol) WriteFieldBegin(buf []byte, name string, typeID thrift.TType, id int16) int {
 	return gthrift.Binary.WriteFieldBegin(buf, gthrift.TType(typeID), id)
 }
 
-func (binaryProtocol) WriteFieldEnd(buf []byte) int {
+func (BinaryProtocol) WriteFieldEnd(buf []byte) int {
 	return 0
 }
 
-func (binaryProtocol) WriteFieldStop(buf []byte) int {
+func (BinaryProtocol) WriteFieldStop(buf []byte) int {
 	return gthrift.Binary.WriteFieldStop(buf)
 }
 
-func (binaryProtocol) WriteMapBegin(buf []byte, keyType, valueType thrift.TType, size int) int {
+func (BinaryProtocol) WriteMapBegin(buf []byte, keyType, valueType thrift.TType, size int) int {
 	return gthrift.Binary.WriteMapBegin(buf, gthrift.TType(keyType), gthrift.TType(valueType), size)
 }
 
-func (binaryProtocol) WriteMapEnd(buf []byte) int {
+func (BinaryProtocol) WriteMapEnd(buf []byte) int {
 	return 0
 }
 
-func (binaryProtocol) WriteListBegin(buf []byte, elemType thrift.TType, size int) int {
+func (BinaryProtocol) WriteListBegin(buf []byte, elemType thrift.TType, size int) int {
 	return gthrift.Binary.WriteListBegin(buf, gthrift.TType(elemType), size)
 }
 
-func (binaryProtocol) WriteListEnd(buf []byte) int {
+func (BinaryProtocol) WriteListEnd(buf []byte) int {
 	return 0
 }
 
-func (binaryProtocol) WriteSetBegin(buf []byte, elemType thrift.TType, size int) int {
+func (BinaryProtocol) WriteSetBegin(buf []byte, elemType thrift.TType, size int) int {
 	return gthrift.Binary.WriteSetBegin(buf, gthrift.TType(elemType), size)
 }
 
-func (binaryProtocol) WriteSetEnd(buf []byte) int {
+func (BinaryProtocol) WriteSetEnd(buf []byte) int {
 	return 0
 }
 
-func (binaryProtocol) WriteBool(buf []byte, value bool) int {
+func (BinaryProtocol) WriteBool(buf []byte, value bool) int {
 	return gthrift.Binary.WriteBool(buf, value)
 }
 
-func (binaryProtocol) WriteByte(buf []byte, value int8) int {
+func (BinaryProtocol) WriteByte(buf []byte, value int8) int {
 	return gthrift.Binary.WriteByte(buf, int8(value))
 }
 
-func (binaryProtocol) WriteI16(buf []byte, value int16) int {
+func (BinaryProtocol) WriteI16(buf []byte, value int16) int {
 	return gthrift.Binary.WriteI16(buf, value)
 }
 
-func (binaryProtocol) WriteI32(buf []byte, value int32) int {
+func (BinaryProtocol) WriteI32(buf []byte, value int32) int {
 	return gthrift.Binary.WriteI32(buf, value)
 }
 
-func (binaryProtocol) WriteI64(buf []byte, value int64) int {
+func (BinaryProtocol) WriteI64(buf []byte, value int64) int {
 	return gthrift.Binary.WriteI64(buf, value)
 }
 
-func (binaryProtocol) WriteDouble(buf []byte, value float64) int {
+func (BinaryProtocol) WriteDouble(buf []byte, value float64) int {
 	return gthrift.Binary.WriteDouble(buf, value)
 }
 
-func (binaryProtocol) WriteString(buf []byte, value string) int {
+func (BinaryProtocol) WriteString(buf []byte, value string) int {
 	return gthrift.Binary.WriteString(buf, value)
 }
 
-func (binaryProtocol) WriteBinary(buf, value []byte) int {
+func (BinaryProtocol) WriteBinary(buf, value []byte) int {
 	return gthrift.Binary.WriteBinary(buf, value)
 }
 
-func (binaryProtocol) WriteStringNocopy(buf []byte, binaryWriter BinaryWriter, value string) int {
+func (BinaryProtocol) WriteStringNocopy(buf []byte, binaryWriter BinaryWriter, value string) int {
 	return gthrift.Binary.WriteStringNocopy(buf, binaryWriter, value)
 }
 
-func (binaryProtocol) WriteBinaryNocopy(buf []byte, binaryWriter BinaryWriter, value []byte) int {
+func (BinaryProtocol) WriteBinaryNocopy(buf []byte, binaryWriter BinaryWriter, value []byte) int {
 	return gthrift.Binary.WriteBinaryNocopy(buf, binaryWriter, value)
 }
 
-func (binaryProtocol) MessageBeginLength(name string, _ thrift.TMessageType, _ int32) int {
+func (BinaryProtocol) MessageBeginLength(name string, _ thrift.TMessageType, _ int32) int {
 	return gthrift.Binary.MessageBeginLength(name)
 }
 
-func (binaryProtocol) MessageEndLength() int {
+func (BinaryProtocol) MessageEndLength() int {
 	return 0
 }
 
-func (binaryProtocol) StructBeginLength(name string) int {
+func (BinaryProtocol) StructBeginLength(name string) int {
 	return 0
 }
 
-func (binaryProtocol) StructEndLength() int {
+func (BinaryProtocol) StructEndLength() int {
 	return 0
 }
 
-func (binaryProtocol) FieldBeginLength(name string, typeID thrift.TType, id int16) int {
+func (BinaryProtocol) FieldBeginLength(name string, typeID thrift.TType, id int16) int {
 	return gthrift.Binary.FieldBeginLength()
 }
 
-func (binaryProtocol) FieldEndLength() int {
+func (BinaryProtocol) FieldEndLength() int {
 	return 0
 }
 
-func (binaryProtocol) FieldStopLength() int {
+func (BinaryProtocol) FieldStopLength() int {
 	return gthrift.Binary.FieldStopLength()
 }
 
-func (binaryProtocol) MapBeginLength(keyType, valueType thrift.TType, size int) int {
+func (BinaryProtocol) MapBeginLength(keyType, valueType thrift.TType, size int) int {
 	return gthrift.Binary.MapBeginLength()
 }
 
-func (binaryProtocol) MapEndLength() int {
+func (BinaryProtocol) MapEndLength() int {
 	return 0
 }
 
-func (binaryProtocol) ListBeginLength(elemType thrift.TType, size int) int {
+func (BinaryProtocol) ListBeginLength(elemType thrift.TType, size int) int {
 	return gthrift.Binary.ListBeginLength()
 }
 
-func (binaryProtocol) ListEndLength() int {
+func (BinaryProtocol) ListEndLength() int {
 	return 0
 }
 
-func (binaryProtocol) SetBeginLength(elemType thrift.TType, size int) int {
+func (BinaryProtocol) SetBeginLength(elemType thrift.TType, size int) int {
 	return gthrift.Binary.SetBeginLength()
 }
 
-func (binaryProtocol) SetEndLength() int {
+func (BinaryProtocol) SetEndLength() int {
 	return 0
 }
 
-func (binaryProtocol) BoolLength(value bool) int {
+func (BinaryProtocol) BoolLength(value bool) int {
 	return gthrift.Binary.BoolLength()
 }
 
-func (binaryProtocol) ByteLength(value int8) int {
+func (BinaryProtocol) ByteLength(value int8) int {
 	return gthrift.Binary.ByteLength()
 }
 
-func (binaryProtocol) I16Length(value int16) int {
+func (BinaryProtocol) I16Length(value int16) int {
 	return gthrift.Binary.I16Length()
 }
 
-func (binaryProtocol) I32Length(value int32) int {
+func (BinaryProtocol) I32Length(value int32) int {
 	return gthrift.Binary.I32Length()
 }
 
-func (binaryProtocol) I64Length(value int64) int {
+func (BinaryProtocol) I64Length(value int64) int {
 	return gthrift.Binary.I64Length()
 }
 
-func (binaryProtocol) DoubleLength(value float64) int {
+func (BinaryProtocol) DoubleLength(value float64) int {
 	return gthrift.Binary.DoubleLength()
 }
 
-func (binaryProtocol) StringLength(value string) int {
+func (BinaryProtocol) StringLength(value string) int {
 	return gthrift.Binary.StringLength(value)
 }
 
-func (binaryProtocol) BinaryLength(value []byte) int {
+func (BinaryProtocol) BinaryLength(value []byte) int {
 	return gthrift.Binary.BinaryLength(value)
 }
 
-func (binaryProtocol) StringLengthNocopy(value string) int {
+func (BinaryProtocol) StringLengthNocopy(value string) int {
 	return gthrift.Binary.StringLengthNocopy(value)
 }
 
-func (binaryProtocol) BinaryLengthNocopy(value []byte) int {
+func (BinaryProtocol) BinaryLengthNocopy(value []byte) int {
 	return gthrift.Binary.BinaryLengthNocopy(value)
 }
 
-func (binaryProtocol) ReadMessageBegin(buf []byte) (name string, typeID thrift.TMessageType, seqid int32, length int, err error) {
+func (BinaryProtocol) ReadMessageBegin(buf []byte) (name string, typeID thrift.TMessageType, seqid int32, length int, err error) {
 	var tid gthrift.TMessageType
 	// can not inline
 	name, tid, seqid, length, err = gthrift.Binary.ReadMessageBegin(buf)
@@ -229,24 +229,24 @@ func (binaryProtocol) ReadMessageBegin(buf []byte) (name string, typeID thrift.T
 	return
 }
 
-func (binaryProtocol) ReadMessageEnd(_ []byte) (int, error) { return 0, nil }
+func (BinaryProtocol) ReadMessageEnd(_ []byte) (int, error) { return 0, nil }
 
-func (binaryProtocol) ReadStructBegin(_ []byte) (name string, length int, err error) {
+func (BinaryProtocol) ReadStructBegin(_ []byte) (name string, length int, err error) {
 	return
 }
 
-func (binaryProtocol) ReadStructEnd(_ []byte) (int, error) { return 0, nil }
+func (BinaryProtocol) ReadStructEnd(_ []byte) (int, error) { return 0, nil }
 
-func (binaryProtocol) ReadFieldBegin(buf []byte) (name string, typeID thrift.TType, id int16, length int, err error) {
+func (BinaryProtocol) ReadFieldBegin(buf []byte) (name string, typeID thrift.TType, id int16, length int, err error) {
 	var tid gthrift.TType
 	tid, id, length, err = gthrift.Binary.ReadFieldBegin(buf)
 	typeID = thrift.TType(tid)
 	return
 }
 
-func (binaryProtocol) ReadFieldEnd(_ []byte) (int, error) { return 0, nil }
+func (BinaryProtocol) ReadFieldEnd(_ []byte) (int, error) { return 0, nil }
 
-func (binaryProtocol) ReadMapBegin(buf []byte) (keyType, valueType thrift.TType, size, length int, err error) {
+func (BinaryProtocol) ReadMapBegin(buf []byte) (keyType, valueType thrift.TType, size, length int, err error) {
 	var ktid, vtid gthrift.TType
 	ktid, vtid, size, length, err = gthrift.Binary.ReadMapBegin(buf)
 	keyType = thrift.TType(ktid)
@@ -254,70 +254,70 @@ func (binaryProtocol) ReadMapBegin(buf []byte) (keyType, valueType thrift.TType,
 	return
 }
 
-func (binaryProtocol) ReadMapEnd(_ []byte) (int, error) { return 0, nil }
+func (BinaryProtocol) ReadMapEnd(_ []byte) (int, error) { return 0, nil }
 
-func (binaryProtocol) ReadListBegin(buf []byte) (elemType thrift.TType, size, length int, err error) {
+func (BinaryProtocol) ReadListBegin(buf []byte) (elemType thrift.TType, size, length int, err error) {
 	var tid gthrift.TType
 	tid, size, length, err = gthrift.Binary.ReadListBegin(buf)
 	elemType = thrift.TType(tid)
 	return
 }
 
-func (binaryProtocol) ReadListEnd(_ []byte) (int, error) { return 0, nil }
+func (BinaryProtocol) ReadListEnd(_ []byte) (int, error) { return 0, nil }
 
-func (binaryProtocol) ReadSetBegin(buf []byte) (elemType thrift.TType, size, length int, err error) {
+func (BinaryProtocol) ReadSetBegin(buf []byte) (elemType thrift.TType, size, length int, err error) {
 	var tid gthrift.TType
 	tid, size, length, err = gthrift.Binary.ReadSetBegin(buf)
 	elemType = thrift.TType(tid)
 	return
 }
 
-func (binaryProtocol) ReadSetEnd(_ []byte) (int, error) { return 0, nil }
+func (BinaryProtocol) ReadSetEnd(_ []byte) (int, error) { return 0, nil }
 
-func (binaryProtocol) ReadBool(buf []byte) (value bool, length int, err error) {
+func (BinaryProtocol) ReadBool(buf []byte) (value bool, length int, err error) {
 	value, length, err = gthrift.Binary.ReadBool(buf)
 	return
 }
 
-func (binaryProtocol) ReadByte(buf []byte) (value int8, length int, err error) {
+func (BinaryProtocol) ReadByte(buf []byte) (value int8, length int, err error) {
 	value, length, err = gthrift.Binary.ReadByte(buf)
 	return
 }
 
-func (binaryProtocol) ReadI16(buf []byte) (value int16, length int, err error) {
+func (BinaryProtocol) ReadI16(buf []byte) (value int16, length int, err error) {
 	value, length, err = gthrift.Binary.ReadI16(buf)
 	return
 }
 
-func (binaryProtocol) ReadI32(buf []byte) (value int32, length int, err error) {
+func (BinaryProtocol) ReadI32(buf []byte) (value int32, length int, err error) {
 	value, length, err = gthrift.Binary.ReadI32(buf)
 	return
 }
 
-func (binaryProtocol) ReadI64(buf []byte) (value int64, length int, err error) {
+func (BinaryProtocol) ReadI64(buf []byte) (value int64, length int, err error) {
 	value, length, err = gthrift.Binary.ReadI64(buf)
 	return
 }
 
-func (binaryProtocol) ReadDouble(buf []byte) (value float64, length int, err error) {
+func (BinaryProtocol) ReadDouble(buf []byte) (value float64, length int, err error) {
 	value, length, err = gthrift.Binary.ReadDouble(buf)
 	return
 }
 
-func (binaryProtocol) ReadString(buf []byte) (value string, length int, err error) {
+func (BinaryProtocol) ReadString(buf []byte) (value string, length int, err error) {
 	// can not inline
 	value, length, err = gthrift.Binary.ReadString(buf)
 	return
 }
 
-func (binaryProtocol) ReadBinary(buf []byte) (value []byte, length int, err error) {
+func (BinaryProtocol) ReadBinary(buf []byte) (value []byte, length int, err error) {
 	// can not inline
 	value, length, err = gthrift.Binary.ReadBinary(buf)
 	return
 }
 
 // Skip .
-func (binaryProtocol) Skip(buf []byte, fieldType thrift.TType) (length int, err error) {
+func (BinaryProtocol) Skip(buf []byte, fieldType thrift.TType) (length int, err error) {
 	// can not inline
 	length, err = gthrift.Binary.Skip(buf, gthrift.TType(fieldType))
 	return
