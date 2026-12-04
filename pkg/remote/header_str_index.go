@@ -2,12 +2,7 @@ package remote
 
 import (
 	"encoding/binary"
-	"os"
 )
-
-// findUsesStrIndex lets handler-time string lookups reuse the decode index
-// while it still matches the block. On by default; set the variable to 0 for a same-binary comparison.
-var findUsesStrIndex = os.Getenv("KITEX_FIND_INDEX") != "0"
 
 // headerStrIndexThreshold is the number of block entries after which a decode
 // starts maintaining a temporary hash index. Below it the linear scan is

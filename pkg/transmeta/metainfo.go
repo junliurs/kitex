@@ -18,7 +18,6 @@ package transmeta
 
 import (
 	"context"
-	"os"
 
 	"github.com/bytedance/gopkg/cloud/metainfo"
 
@@ -28,10 +27,6 @@ import (
 	"github.com/cloudwego/kitex/pkg/remote/transmeta"
 	"github.com/cloudwego/kitex/pkg/rpcinfo"
 )
-
-// backwardInlineEnabled switches WriteMeta to the snapshot iteration path that
-// avoids the intermediate map copy. On by default; set the variable to 0 for a same-binary comparison.
-var backwardInlineEnabled = os.Getenv("KITEX_BACKWARD_INLINE") != "0"
 
 // singletons .
 var (
@@ -109,10 +104,8 @@ func (mi *metainfoServerHandler) ReadMeta(ctx context.Context, recvMsg remote.Me
 		}
 		return metainfo.WithBackwardValuesToSend(ctx), nil
 	}
-	if metainfoDirectEnabled {
-		if nctx, ok := readMetaInfoDirect(ctx, headers); ok {
-			return nctx, nil
-		}
+	if nctx, ok := readMetaInfoDirect(ctx, headers); ok {
+		return nctx, nil
 	}
 	if pairs := metainfoHeaderPairs(headers); len(pairs) > 0 {
 		ctx = metainfo.SetMetaInfoFromPairs(ctx, pairs)
@@ -154,15 +147,8 @@ func addStreamIDToContext(ctx context.Context, md metadata.MD) context.Context {
 }
 
 func (mi *metainfoServerHandler) WriteMeta(ctx context.Context, sendMsg remote.Message) (context.Context, error) {
-	if backwardInlineEnabled {
-		if snap := metainfo.SnapshotBackwardValuesToSend(ctx); snap != nil && snap.Len() > 0 {
-			mergeMetaStringSnapshot(sendMsg, snap)
-		}
-		return ctx, nil
+	if snap := metainfo.SnapshotBackwardValuesToSend(ctx); snap != nil && snap.Len() > 0 {
+		mergeMetaStringSnapshot(sendMsg, snap)
 	}
-	if kvs := metainfo.AllBackwardValuesToSend(ctx); len(kvs) > 0 {
-		mergeMetaString(sendMsg, kvs)
-	}
-
 	return ctx, nil
 }

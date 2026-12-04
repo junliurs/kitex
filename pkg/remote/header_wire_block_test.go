@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
-	"reflect"
 	"strings"
 	"testing"
 
@@ -67,11 +66,8 @@ func (r testBlockReader) ReadBinaryFull(dst []byte) (bool, error) {
 	return true, err
 }
 
-func observeWireHeader(t *testing.T, frame []byte, enabled bool, prepare func(HeaderAccess)) wireObservation {
+func observeWireHeader(t *testing.T, frame []byte, prepare func(HeaderAccess)) wireObservation {
 	t.Helper()
-	old := wireHeaderBlockEnabled
-	wireHeaderBlockEnabled = enabled
-	defer func() { wireHeaderBlockEnabled = old }()
 	ti := newTransInfo().(*transInfo)
 	h := enableShared(ti, false)
 	if prepare != nil {
@@ -104,65 +100,6 @@ func observeWireHeader(t *testing.T, frame []byte, enabled bool, prepare func(He
 		ti.sharedBuffer.block.pins.release()
 	}
 	return o
-}
-
-func TestTTHeaderWireBlockEquivalence(t *testing.T) {
-	compare := func(t *testing.T, frame []byte, prepare func(HeaderAccess)) {
-		t.Helper()
-		want := observeWireHeader(t, frame, false, prepare)
-		if got := observeWireHeader(t, frame, true, prepare); !reflect.DeepEqual(got, want) {
-			t.Fatalf("different observations for %d bytes: got %+v; want %+v", len(frame), got, want)
-		}
-	}
-	mixed := testWireInfo(35)
-	small := testWireInfo(4)
-	acl := appendWireString(append(append([]byte(nil), mixed...), byte(ttheader.InfoIDACLToken)), "token")
-	withI32 := func(info []byte) []byte {
-		ret := append(append([]byte(nil), info...), byte(ttheader.InfoIDIntKeyValue), 0, 4)
-		for _, id := range []uint16{32, 160, 65535, 32} {
-			ret = appendWireString(binary.BigEndian.AppendUint16(ret, id), fmt.Sprint(len(ret)))
-		}
-		return ret
-	}
-	both := withI32(acl)
-	dup := append(append([]byte(nil), both...), byte(ttheader.InfoIDKeyValue), 0, 3)
-	dup = appendWireString(appendWireString(dup, ttheader.GDPRToken), "last")
-	dup = appendWireString(appendWireString(dup, ""), "")
-	dup = appendWireString(appendWireString(dup, "sc"), "second")
-	collide := append(append([]byte(nil), small...), byte(ttheader.InfoIDKeyValue), 0, 3)
-	first, second := "wire-collision-0", ""
-	for i := 1; second == ""; i++ {
-		key := fmt.Sprintf("wire-collision-%d", i)
-		if headerStrHash(first)&(wireBlockSlots-1) == headerStrHash(key)&(wireBlockSlots-1) {
-			second = key
-		}
-	}
-	for _, key := range []string{first, second, first} {
-		collide = appendWireString(appendWireString(collide, key), fmt.Sprint(len(collide)))
-	}
-	bad := append(append([]byte(nil), both...), byte(ttheader.InfoIDKeyValue), 0, 1, 255, 255)
-	for _, c := range []struct {
-		name string
-		info []byte
-	}{
-		{"small", small}, {"large", mixed}, {"pair-limit", testWireInfo(wireBlockMaxPairs - 4)}, {"above-pair-limit", testWireInfo(wireBlockMaxPairs - 3)},
-		{"above-byte-limit", testWireInfo(100)}, {"collision", collide}, {"high-ids", withI32(mixed)}, {"acl", acl},
-		{"id-then-acl", appendWireString(append(withI32(mixed), byte(ttheader.InfoIDACLToken)), "token")}, {"acl-then-id", both},
-		{"late-duplicates", dup}, {"bad-after-acl", bad}, {"unknown-group", []byte{0, 0, 255}},
-	} {
-		t.Run(c.name, func(t *testing.T) { compare(t, testWireFrame(c.info), nil) })
-	}
-	// Exercise the original error text and input cursor both when the outer
-	// header is truncated and when a field inside a complete header is truncated.
-	frame := testWireFrame(small)
-	for end := 0; end < len(frame); end++ {
-		compare(t, frame[:end], nil)
-	}
-	for end := 2; end < len(small); end++ {
-		compare(t, testWireFrame(small[:end]), nil)
-	}
-	compare(t, testWireFrame(mixed), func(h HeaderAccess) { h.SetNativeMetadata(1, "prior-metadata") })
-	compare(t, testWireFrame(bad), func(h HeaderAccess) { h.SetString("existing", "prior-entry") })
 }
 
 func TestTTHeaderWireBlockAdmission(t *testing.T) {
@@ -205,9 +142,6 @@ func TestTTHeaderWireBlockAdmission(t *testing.T) {
 }
 
 func TestShortKeyFilterVisibility(t *testing.T) {
-	old := wireShortKeyFilter
-	wireShortKeyFilter = true
-	defer func() { wireShortKeyFilter = old }()
 	ti := newTransInfo().(*transInfo)
 	h := enableShared(ti, false)
 	defer func() { ti.sharedBuffer.block.pins.release() }()
@@ -274,11 +208,8 @@ func BenchmarkTTHeaderDirectoryLookup(b *testing.B) {
 func BenchmarkTTHeaderWireBlock(b *testing.B) {
 	for _, n := range []int{4, 35, 55} {
 		wire := testWireFrame(testWireInfo(n))
-		for _, direct := range []bool{false, true} {
-			b.Run(fmt.Sprintf("str%d/direct=%t", n, direct), func(b *testing.B) {
-				old := wireHeaderBlockEnabled
-				wireHeaderBlockEnabled = direct
-				defer func() { wireHeaderBlockEnabled = old }()
+		{
+			b.Run(fmt.Sprintf("str%d", n), func(b *testing.B) {
 				ti := newTransInfo().(*transInfo)
 				h := enableShared(ti, false)
 				defer func() { ti.sharedBuffer.block.pins.release() }()

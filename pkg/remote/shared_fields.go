@@ -103,7 +103,7 @@ func (s *sharedFields) find(integer bool, id uint16, key string) []byte {
 			}
 		}
 	}
-	if !integer && findUsesStrIndex && s.strIndex != nil && s.strIndex.total == s.block.count {
+	if !integer && s.strIndex != nil && s.strIndex.total == s.block.count {
 		return s.strIndex.find(s, key)
 	}
 	if !integer && s.block.shortKeysKnown && len(key) > 0 && len(key) <= 8 && s.block.shortKeys&shortKeyBit(key) == 0 {

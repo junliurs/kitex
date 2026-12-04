@@ -95,6 +95,7 @@ func TestCliTransHandler(t *testing.T) {
 	ctx := context.Background()
 	buf := netpoll.NewLinkBuffer(1024)
 	npconn := &MockNetpollConn{
+		IsActiveFunc: func() bool { return true },
 		ReaderFunc: func() (r netpoll.Reader) {
 			return buf
 		},
@@ -142,6 +143,7 @@ func TestWriteOneWayMethod(t *testing.T) {
 	var isWrite bool
 	var isRead bool
 	npconn := &MockNetpollConn{
+		IsActiveFunc: func() bool { return true },
 		ReaderFunc: func() (r netpoll.Reader) {
 			isRead = true
 			return buf
@@ -187,6 +189,7 @@ func TestReadTimeout(t *testing.T) {
 	var isRead, isWrite bool
 
 	npconn := &MockNetpollConn{
+		IsActiveFunc: func() bool { return true },
 		ReaderFunc: func() (r netpoll.Reader) {
 			isRead = true
 			return buf

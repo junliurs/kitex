@@ -515,6 +515,7 @@ func TestOnError(t *testing.T) {
 	// 1. prepare mock data
 	buf := netpoll.NewLinkBuffer(1)
 	conn := &MockNetpollConn{
+		IsActiveFunc: func() bool { return false },
 		Conn: mocks.Conn{
 			RemoteAddrFunc: func() (r net.Addr) {
 				return addr

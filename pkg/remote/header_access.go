@@ -3,7 +3,6 @@ package remote
 import (
 	"context"
 	"encoding/binary"
-	"os"
 	"strings"
 
 	"github.com/bytedance/gopkg/cloud/metainfo"
@@ -413,8 +412,6 @@ func (a HeaderAccess) AppendMetaEntriesBorrowed(dst []metainfo.Entry) []metainfo
 	return a.appendMetaEntries(dst, false)
 }
 
-var scanMetaDirectory = os.Getenv("KITEX_META_DIRECTORY_SCAN") == "1"
-
 func (a HeaderAccess) appendMetaEntries(dst []metainfo.Entry, clone bool) []metainfo.Entry {
 	ti, ok := a.info.(*transInfo)
 	if !ok || ti.shared == nil {
@@ -423,38 +420,6 @@ func (a HeaderAccess) appendMetaEntries(dst []metainfo.Entry, clone bool) []meta
 	s := ti.shared
 	s.sync()
 	strKind, _ := s.kinds()
-	if scanMetaDirectory {
-		directory := s.block.data[len(s.block.data)-s.block.count*headerBlockEntrySize:]
-		for len(directory) > 0 {
-			offset := len(directory) - headerBlockEntrySize
-			e := directory[offset:]
-			directory = directory[:offset]
-			if binary.LittleEndian.Uint32(e[4:]) != 0 || binary.LittleEndian.Uint16(e) != strKind {
-				continue
-			}
-			key := s.span(e[8:])
-			var category uint8
-			switch {
-			case strings.HasPrefix(key, metainfo.PrefixPersistent):
-				key, category = key[len(metainfo.PrefixPersistent):], metainfo.CategoryPersistent
-			case strings.HasPrefix(key, metainfo.PrefixTransientUpstream):
-				key, category = key[len(metainfo.PrefixTransientUpstream):], metainfo.CategoryStale
-			case strings.HasPrefix(key, metainfo.PrefixTransient):
-				key, category = key[len(metainfo.PrefixTransient):], metainfo.CategoryTransient
-			default:
-				continue
-			}
-			if key == "" {
-				continue
-			}
-			value := s.span(e[16:])
-			if value == "" {
-				continue
-			}
-			dst = append(dst, metainfo.Entry{Key: metaEntryString(key, clone), Value: metaEntryString(value, clone), Category: category})
-		}
-		return dst
-	}
 	for i := 0; i < s.block.count; i++ {
 		e := s.entry(i)
 		if binary.LittleEndian.Uint32(e[4:]) != 0 || binary.LittleEndian.Uint16(e) != strKind {
@@ -669,7 +634,7 @@ func (a HeaderAccess) DecodeTTHeader(ctx context.Context, in bufiox.Reader) (tth
 func (ti *transInfo) decodeShared(ctx context.Context, in bufiox.Reader) (ttheader.DecodeParam, error) {
 	var p ttheader.DecodeParam
 	var err error
-	if wireHeaderBlockEnabled && !ti.shared.response && !ti.shared.block.used {
+	if !ti.shared.response && !ti.shared.block.used {
 		p, err = ttheader.DecodeToBlock(ctx, in, ti)
 	} else {
 		p, err = ttheader.DecodeTo(ctx, in, ti)

@@ -3,17 +3,11 @@ package remote
 import (
 	"encoding/binary"
 	"hash/maphash"
-	"os"
 
 	"github.com/cloudwego/gopkg/bufiox"
 	"github.com/cloudwego/gopkg/protocol/ttheader"
 )
 
-var wireHeaderBlockEnabled = os.Getenv("KITEX_TTHEADER_WIRE_BLOCK") != "0"
-var wireHeaderReadInto = os.Getenv("KITEX_TTHEADER_READ_INTO") == "1"
-var wireHeaderFastHash = os.Getenv("KITEX_TTHEADER_FAST_HASH") != "0"
-var wireShortKeyFilter = os.Getenv("KITEX_TTHEADER_SHORT_KEY_FILTER") != "0"
-var wirePackedDirectory = os.Getenv("KITEX_TTHEADER_PACKED_DIRECTORY") == "1"
 var wireHeaderSeed = maphash.MakeSeed()
 
 const (
@@ -41,7 +35,7 @@ type wireHeaderDecoder struct {
 // ReadHeaderInfo fills the final block data area when the input can copy
 // exactly one section without consuming a short or timed-out read.
 func (ti *transInfo) ReadHeaderInfo(in bufiox.Reader, size int) ([]byte, error) {
-	if !wireHeaderReadInto || size <= 0 || size > wireBlockMaxInfo || ti.shared == nil || ti.shared.response || ti.shared.block.used {
+	if size <= 0 || size > wireBlockMaxInfo || ti.shared == nil || ti.shared.response || ti.shared.block.used {
 		return nil, nil
 	}
 	r, ok := in.(interface{ ReadBinaryFull([]byte) (bool, error) })
@@ -101,9 +95,7 @@ func (ti *transInfo) DecodeHeaderBlock(info []byte, fieldsAt int) bool {
 		return false
 	}
 	b.seal()
-	if wireShortKeyFilter {
-		b.shortKeys, b.shortKeysKnown = d.shortKeys, true
-	}
+	b.shortKeys, b.shortKeysKnown = d.shortKeys, true
 	if wireHeaderDiagEnabled {
 		recordWireHeader(d.pairs, false)
 	}
@@ -214,17 +206,12 @@ func (d *wireHeaderDecoder) addString(implicitACL bool) bool {
 		return false
 	}
 	fixed := headerBlockStringSlot(key)
-	if wireShortKeyFilter && len(key) > 0 && len(key) <= 8 {
+	if len(key) > 0 && len(key) <= 8 {
 		d.shortKeys |= shortKeyBit(key)
 	}
 	var dynamic *uint16
 	if fixed < 0 {
-		var hash uint32
-		if wireHeaderFastHash {
-			hash = uint32(maphash.String(wireHeaderSeed, key))
-		} else {
-			hash = headerStrHash(key)
-		}
+		hash := uint32(maphash.String(wireHeaderSeed, key))
 		index := int(hash & (wireBlockSlots - 1))
 		for d.strings[index] != 0 && d.fields.span(d.fields.entry(int(d.strings[index]) - 1)[8:]) != key {
 			index = (index + 1) & (wireBlockSlots - 1)
@@ -246,10 +233,6 @@ func (d *wireHeaderDecoder) addString(implicitACL bool) bool {
 // to the first occurrence. The caller reserved directory and implicit-key space
 // for the entire group, so storing a record cannot relocate the block.
 func (d *wireHeaderDecoder) store(kind, id uint16, fixed int, dynamic *uint16, key, value wireSpan, metadata uint8, implicitACL bool) {
-	if wirePackedDirectory {
-		d.storePacked(kind, id, fixed, dynamic, key, value, metadata, implicitACL)
-		return
-	}
 	b := &d.fields.block
 	var slot []byte
 	var ordinal uint16
@@ -290,39 +273,3 @@ func (d *wireHeaderDecoder) store(kind, id uint16, fixed int, dynamic *uint16, k
 
 // Store one complete v3 directory record on insertion. Duplicates only update
 // the value span; their original ordinal, kind and key remain observable.
-func (d *wireHeaderDecoder) storePacked(kind, id uint16, fixed int, dynamic *uint16, key, value wireSpan, metadata uint8, implicitACL bool) {
-	b := &d.fields.block
-	var slot []byte
-	var ordinal uint16
-	if fixed >= 0 {
-		slot = b.data[headerBlockSlots+2*fixed:]
-		ordinal = binary.LittleEndian.Uint16(slot)
-	} else {
-		ordinal = *dynamic
-	}
-	var entry []byte
-	if ordinal == 0 {
-		b.count++
-		ordinal = uint16(b.count)
-		entry = d.fields.entry(b.count - 1)
-		keyAt := uint32(d.base + key.at)
-		if implicitACL {
-			keyAt = b.put(ttheader.GDPRToken)
-			key.size = len(ttheader.GDPRToken)
-		}
-		binary.LittleEndian.PutUint64(entry, uint64(kind)|uint64(id)<<16)
-		binary.LittleEndian.PutUint64(entry[8:], uint64(keyAt)|uint64(key.size)<<32)
-		if fixed >= 0 {
-			binary.LittleEndian.PutUint16(slot, ordinal)
-		} else {
-			*dynamic = ordinal
-		}
-	} else {
-		entry = d.fields.entry(int(ordinal) - 1)
-	}
-	valueAt := uint32(d.base + value.at)
-	binary.LittleEndian.PutUint64(entry[16:], uint64(valueAt)|uint64(value.size)<<32)
-	if metadata > 0 && metadata <= headerBlockMetadataFields {
-		b.setMetadata(int(metadata-1), valueAt, value.size)
-	}
-}

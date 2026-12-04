@@ -94,7 +94,7 @@ func (m *MockNetpollConn) IsActive() (r bool) {
 	if m.IsActiveFunc != nil {
 		return m.IsActiveFunc()
 	}
-	return
+	return true
 }
 
 // Reader implements the netpoll.Connection interface.
