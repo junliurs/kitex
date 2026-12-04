@@ -123,10 +123,21 @@ func (t *svrTransHandler) Write(ctx context.Context, conn net.Conn, sendMsg remo
 	if err != nil {
 		return ctx, err
 	}
-	if call := remote.UnaryCallFromContext(ctx); call != nil {
+	call := remote.UnaryCallFromContext(ctx)
+	if call != nil {
 		call.WriteStart = time.Now()
 	}
-	return ctx, bufWriter.Flush()
+	err = bufWriter.Flush()
+	if err == nil && call != nil {
+		// The adaptive netpoll transport defers Flush to the batch epilogue,
+		// which would complete the lifecycle before the real send result is
+		// known. Governed RPCs wait for the write so ServerComplete sees a
+		// failed send.
+		if flusher, ok := conn.(interface{ FlushSync() error }); ok {
+			err = flusher.FlushSync()
+		}
+	}
+	return ctx, err
 }
 
 // Read implements the remote.ServerTransHandler interface.
