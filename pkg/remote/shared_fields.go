@@ -344,13 +344,6 @@ func (ti *transInfo) setShared(integer bool, id uint16, key, value string, delet
 	if !ti.shared.set(integer, id, key, value, deleted) {
 		return false
 	}
-	if (integer && id == 32) || (!integer && key == ttheader.GDPRToken) {
-		_, left := ti.shared.value(true, 32, "")
-		_, right := ti.shared.value(false, 0, ttheader.GDPRToken)
-		if left && right {
-			ti.materialize()
-		}
-	}
 	return true
 }
 
@@ -405,11 +398,6 @@ func (ti *transInfo) EndIntBatch() {
 	if !ti.shared.endIntBatch() {
 		ti.materialize()
 		return
-	}
-	_, left := ti.shared.value(true, 32, "")
-	_, right := ti.shared.value(false, 0, ttheader.GDPRToken)
-	if left && right {
-		ti.materialize()
 	}
 }
 

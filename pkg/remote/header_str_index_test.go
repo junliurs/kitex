@@ -83,7 +83,7 @@ func TestSharedFieldsIndexLastWinsAndGrowth(t *testing.T) {
 	}
 }
 
-func TestSharedFieldsIndexMaterializesOnGDPR(t *testing.T) {
+func TestSharedFieldsIndexPreservesBothACLHeaders(t *testing.T) {
 	ti := newTransInfo().(*transInfo)
 	h := enableShared(ti, false)
 	h.SetInt(32, "id32")
@@ -94,11 +94,7 @@ func TestSharedFieldsIndexMaterializesOnGDPR(t *testing.T) {
 		t.Fatal("index not started")
 	}
 	ti.SetStringRaw([]byte(ttheader.GDPRToken), []byte("token"))
-	if ti.shared != nil {
-		t.Fatal("GDPR with id32 must materialize")
-	}
-	ints, strs := materializedMaps(h)
-	if ints[32] != "id32" || strs[ttheader.GDPRToken] != "token" {
-		t.Fatalf("materialized maps: %v %v", ints, strs)
+	if !h.SharedFields() || ti.intInfo != nil || ti.strInfo != nil || h.Int(32) != "id32" || h.String(ttheader.GDPRToken) != "token" {
+		t.Fatal("indexed decode lost the ACL headers or allocated maps")
 	}
 }

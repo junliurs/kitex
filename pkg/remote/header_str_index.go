@@ -3,7 +3,6 @@ package remote
 import (
 	"encoding/binary"
 
-	"github.com/cloudwego/gopkg/protocol/ttheader"
 )
 
 // headerStrIndexThreshold is the number of block entries after which a decode
@@ -120,13 +119,6 @@ func (ti *transInfo) maybeStartStrIndex() {
 func (ti *transInfo) setSharedIndexed(key, value string) bool {
 	if !ti.shared.setIndexed(key, value, ti.shared.strIndex) {
 		return false
-	}
-	if key == ttheader.GDPRToken {
-		_, left := ti.shared.value(true, 32, "")
-		_, right := ti.shared.value(false, 0, ttheader.GDPRToken)
-		if left && right {
-			ti.materialize()
-		}
 	}
 	return true
 }
