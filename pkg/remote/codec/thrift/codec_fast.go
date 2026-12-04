@@ -40,8 +40,10 @@ func fastCodecAvailable(data interface{}) bool {
 	return ok
 }
 
-// fastMarshalEstimateEnabled controls the estimated-size fast path. It is on by
-// default and can be disabled with KITEX_FAST_MARSHAL_ESTIMATE=0 for A/B runs.
+// fastMarshalEstimateEnabled controls the estimated-size fast path. It is off
+// by default: on 1 KiB payloads the scratch copy costs more than the exact
+// BLength walk it replaces. Enable with KITEX_FAST_MARSHAL_ESTIMATE=1 for
+// payloads large enough to amortize it.
 var (
 	fastMarshalEstimateOnce    sync.Once
 	fastMarshalEstimateEnabled bool
@@ -73,10 +75,10 @@ const (
 func fastMarshalEstimateOn() bool {
 	fastMarshalEstimateOnce.Do(func() {
 		switch os.Getenv("KITEX_FAST_MARSHAL_ESTIMATE") {
-		case "0", "false", "off":
-			fastMarshalEstimateEnabled = false
-		default:
+		case "1", "true", "on":
 			fastMarshalEstimateEnabled = true
+		default:
+			fastMarshalEstimateEnabled = false
 		}
 	})
 	return fastMarshalEstimateEnabled
