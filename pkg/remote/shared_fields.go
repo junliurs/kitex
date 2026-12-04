@@ -68,6 +68,13 @@ func (s *sharedFields) span(p []byte) string {
 	return unsafe.String(&s.block.data[offset], int(size))
 }
 
+// A collision costs an ordinary lookup. Only a missing bit can skip it.
+// Callers check that the key has between one and eight bytes.
+func shortKeyBit(key string) uint64 {
+	index := uint32(key[0])*31 + uint32(key[len(key)-1])*7 + uint32(len(key))
+	return uint64(1) << (index & 63)
+}
+
 func (s *sharedFields) find(integer bool, id uint16, key string) []byte {
 	if integer && id < headerBlockIntSlots && len(s.block.data) != 0 {
 		at := int(binary.LittleEndian.Uint16(s.block.data[headerBlockSlots+2*int(id):]))

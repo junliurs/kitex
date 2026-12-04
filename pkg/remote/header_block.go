@@ -21,12 +21,14 @@ const (
 var headerBlockZero [headerBlockHeadSize]byte
 
 type headerBlock struct {
-	data    []byte
-	dataEnd int
-	count   int
-	used    bool
-	grown   bool
-	pins    *headerBlockPins
+	data           []byte
+	dataEnd        int
+	count          int
+	used           bool
+	grown          bool
+	pins           *headerBlockPins
+	shortKeysKnown bool
+	shortKeys      uint64
 }
 
 func (b *headerBlock) recycle() {
@@ -43,6 +45,7 @@ func (b *headerBlock) recycle() {
 }
 
 func (b *headerBlock) reset() {
+	b.shortKeysKnown = false
 	if !b.used {
 		return
 	}
@@ -122,6 +125,9 @@ func (b *headerBlock) append(kind, id uint16, op uint32, key, value string, slot
 		return 0, false
 	}
 	b.used = true
+	if b.shortKeysKnown && len(key) > 0 && len(key) <= 8 {
+		b.shortKeys |= shortKeyBit(key)
+	}
 	keyAt := b.dataEnd
 	if len(key) != 0 {
 		b.dataEnd += copy(b.data[keyAt:], key)
@@ -171,6 +177,8 @@ func (a HeaderAccess) NativeBlock() ([]byte, bool) {
 		return nil, false
 	}
 	s := ti.shared
+	// The native owner can add keys through this writable block.
+	s.block.shortKeysKnown = false
 	s.sync()
 	// Capacity reserved for actual Native output, reused with the message.
 	if !s.block.ensure(2048) {

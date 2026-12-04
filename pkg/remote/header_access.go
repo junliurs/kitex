@@ -516,10 +516,14 @@ func (a HeaderAccess) DecodeTTHeader(ctx context.Context, in bufiox.Reader) (tth
 	return p, nil
 }
 
-// decodeShared fills the native block directly. The wire-block fast path is not
-// part of this baseline; DecodeTo writes through the raw sink one field at a time.
 func (ti *transInfo) decodeShared(ctx context.Context, in bufiox.Reader) (ttheader.DecodeParam, error) {
-	p, err := ttheader.DecodeTo(ctx, in, ti)
+	var p ttheader.DecodeParam
+	var err error
+	if wireHeaderBlockEnabled && !ti.shared.response && !ti.shared.block.used {
+		p, err = ttheader.DecodeToBlock(ctx, in, ti)
+	} else {
+		p, err = ttheader.DecodeTo(ctx, in, ti)
+	}
 	ti.shared.strIndex = nil
 	if err != nil {
 		ti.shared.reset()
