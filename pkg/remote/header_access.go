@@ -3,8 +3,10 @@ package remote
 import (
 	"context"
 	"encoding/binary"
+	"os"
 	"strings"
 
+	"github.com/bytedance/gopkg/cloud/metainfo"
 	"github.com/cloudwego/gopkg/bufiox"
 	"github.com/cloudwego/gopkg/protocol/ttheader"
 )
@@ -393,6 +395,154 @@ func hasAnyPrefix(key string, prefixes []string) bool {
 		}
 	}
 	return false
+}
+
+// AppendMetaEntries appends classified metainfo entries straight from the
+// shared block. Keys are stripped of their category prefix and cloned so the
+// resulting node can outlive the block. The block coalesces duplicate keys
+// during decode, so each (category, key) appears once. Map-backed headers are
+// left to the general pair path and return dst unchanged.
+func (a HeaderAccess) AppendMetaEntries(dst []metainfo.Entry) []metainfo.Entry {
+	return a.appendMetaEntries(dst, true)
+}
+
+// AppendMetaEntriesBorrowed is AppendMetaEntries without cloning the key and
+// value. The strings point into the shared block and stay valid only while the
+// message owns it; every observer must copy what it retains beyond the request.
+func (a HeaderAccess) AppendMetaEntriesBorrowed(dst []metainfo.Entry) []metainfo.Entry {
+	return a.appendMetaEntries(dst, false)
+}
+
+var scanMetaDirectory = os.Getenv("KITEX_META_DIRECTORY_SCAN") == "1"
+
+func (a HeaderAccess) appendMetaEntries(dst []metainfo.Entry, clone bool) []metainfo.Entry {
+	ti, ok := a.info.(*transInfo)
+	if !ok || ti.shared == nil {
+		return dst
+	}
+	s := ti.shared
+	s.sync()
+	strKind, _ := s.kinds()
+	if scanMetaDirectory {
+		directory := s.block.data[len(s.block.data)-s.block.count*headerBlockEntrySize:]
+		for len(directory) > 0 {
+			offset := len(directory) - headerBlockEntrySize
+			e := directory[offset:]
+			directory = directory[:offset]
+			if binary.LittleEndian.Uint32(e[4:]) != 0 || binary.LittleEndian.Uint16(e) != strKind {
+				continue
+			}
+			key := s.span(e[8:])
+			var category uint8
+			switch {
+			case strings.HasPrefix(key, metainfo.PrefixPersistent):
+				key, category = key[len(metainfo.PrefixPersistent):], metainfo.CategoryPersistent
+			case strings.HasPrefix(key, metainfo.PrefixTransientUpstream):
+				key, category = key[len(metainfo.PrefixTransientUpstream):], metainfo.CategoryStale
+			case strings.HasPrefix(key, metainfo.PrefixTransient):
+				key, category = key[len(metainfo.PrefixTransient):], metainfo.CategoryTransient
+			default:
+				continue
+			}
+			if key == "" {
+				continue
+			}
+			value := s.span(e[16:])
+			if value == "" {
+				continue
+			}
+			dst = append(dst, metainfo.Entry{Key: metaEntryString(key, clone), Value: metaEntryString(value, clone), Category: category})
+		}
+		return dst
+	}
+	for i := 0; i < s.block.count; i++ {
+		e := s.entry(i)
+		if binary.LittleEndian.Uint32(e[4:]) != 0 || binary.LittleEndian.Uint16(e) != strKind {
+			continue
+		}
+		key, value := s.span(e[8:]), s.span(e[16:])
+		if len(value) == 0 {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(key, metainfo.PrefixTransientUpstream):
+			if len(key) <= len(metainfo.PrefixTransientUpstream) {
+				continue
+			}
+			dst = append(dst, metainfo.Entry{
+				Key:      metaEntryString(key[len(metainfo.PrefixTransientUpstream):], clone),
+				Value:    metaEntryString(value, clone),
+				Category: metainfo.CategoryStale,
+			})
+		case strings.HasPrefix(key, metainfo.PrefixTransient):
+			if len(key) <= len(metainfo.PrefixTransient) {
+				continue
+			}
+			dst = append(dst, metainfo.Entry{
+				Key:      metaEntryString(key[len(metainfo.PrefixTransient):], clone),
+				Value:    metaEntryString(value, clone),
+				Category: metainfo.CategoryTransient,
+			})
+		case strings.HasPrefix(key, metainfo.PrefixPersistent):
+			if len(key) <= len(metainfo.PrefixPersistent) {
+				continue
+			}
+			dst = append(dst, metainfo.Entry{
+				Key:      metaEntryString(key[len(metainfo.PrefixPersistent):], clone),
+				Value:    metaEntryString(value, clone),
+				Category: metainfo.CategoryPersistent,
+			})
+		}
+	}
+	return dst
+}
+
+func metaEntryString(s string, clone bool) string {
+	if clone {
+		return strings.Clone(s)
+	}
+	return s
+}
+
+// AppendStringPairsPrefixOwned appends active string headers whose keys start
+// with one of the prefixes to dst as key/value pairs. Strings borrowed from the
+// shared block are cloned so they stay valid after the block is reused;
+// map-backed strings are already owned.
+func (a HeaderAccess) AppendStringPairsPrefixOwned(dst []string, prefixes []string) []string {
+	if ti, ok := a.info.(*transInfo); ok {
+		if ti.shared != nil {
+			s := ti.shared
+			s.sync()
+			strKind, _ := s.kinds()
+			for i := 0; i < s.block.count; i++ {
+				e := s.entry(i)
+				if binary.LittleEndian.Uint32(e[4:]) != 0 || binary.LittleEndian.Uint16(e) != strKind {
+					continue
+				}
+				key := s.span(e[8:])
+				if !hasAnyPrefix(key, prefixes) {
+					continue
+				}
+				dst = append(dst, strings.Clone(key), strings.Clone(s.span(e[16:])))
+			}
+			return dst
+		}
+		for key, value := range ti.strInfo {
+			if hasAnyPrefix(key, prefixes) {
+				dst = append(dst, key, value)
+			}
+		}
+		return dst
+	}
+	if a.info == nil {
+		return dst
+	}
+	for key, value := range legacyStr(a.info) {
+		if hasAnyPrefix(key, prefixes) {
+			dst = append(dst, key, value)
+		}
+	}
+	return dst
 }
 
 // AppendStringPairsOwned appends all active string headers to dst as
