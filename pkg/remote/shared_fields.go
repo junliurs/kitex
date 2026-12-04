@@ -103,6 +103,15 @@ func (s *sharedFields) find(integer bool, id uint16, key string) []byte {
 			}
 		}
 	}
+	if !integer && findUsesStrIndex && s.strIndex != nil && s.strIndex.total == s.block.count {
+		return s.strIndex.find(s, key)
+	}
+	if !integer && s.block.shortKeysKnown && len(key) > 0 && len(key) <= 8 && s.block.shortKeys&shortKeyBit(key) == 0 {
+		if wireHeaderDiagEnabled {
+			wireHeaderStats.shortKeyMisses.Add(1)
+		}
+		return nil
+	}
 	for i := 0; i < s.block.count; i++ {
 		e := s.entry(i)
 		if binary.LittleEndian.Uint16(e) == kind &&
