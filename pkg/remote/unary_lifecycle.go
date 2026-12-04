@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/cloudwego/kitex/internal"
 	"github.com/cloudwego/kitex/pkg/remote/transmeta"
 	"github.com/cloudwego/kitex/pkg/rpcinfo"
 	"github.com/cloudwego/kitex/pkg/rpcinfo/remoteinfo"
@@ -88,8 +89,6 @@ func NextUnaryConnID() uint64 {
 	return atomic.AddUint64(&unaryConnID, 1)
 }
 
-type unaryCallKey struct{}
-
 func NewUnaryCall(h UnaryLifecycle) *UnaryCall {
 	c := unaryCallPool.Get().(*UnaryCall)
 	c.Lifecycle = h
@@ -98,14 +97,14 @@ func NewUnaryCall(h UnaryLifecycle) *UnaryCall {
 }
 
 func WithUnaryCall(ctx context.Context, c *UnaryCall) context.Context {
-	return context.WithValue(ctx, unaryCallKey{}, c)
+	return context.WithValue(ctx, internal.UnaryCallKey{}, c)
 }
 
 func UnaryCallFromContext(ctx context.Context) *UnaryCall {
 	if ctx == nil {
 		return nil
 	}
-	c, _ := ctx.Value(unaryCallKey{}).(*UnaryCall)
+	c, _ := ctx.Value(internal.UnaryCallKey{}).(*UnaryCall)
 	return c
 }
 

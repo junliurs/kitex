@@ -882,7 +882,7 @@ func initRPCInfo(ctx context.Context, method string, opt *client.Options, svcInf
 		cfg.SetStreamRecvTimeoutConfig(sopt.RecvTimeoutConfig)
 	}
 
-	ctx = rpcinfo.NewCtxWithRPCInfo(ctx, ri)
+	ctx = rpcinfo.NewCtxWithClientRPCInfo(ctx, ri)
 
 	if callOpts != nil {
 		if callOpts.CompressorName != "" {

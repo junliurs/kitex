@@ -34,6 +34,29 @@ func NewCtxWithRPCInfo(ctx context.Context, ri RPCInfo) context.Context {
 	return ctx
 }
 
+// NewCtxWithClientRPCInfo starts a client call. Its transport may install an
+// attempt above this boundary. Parent deadlines, cancellation and application
+// values still propagate, including for a client without a unary lifecycle.
+func NewCtxWithClientRPCInfo(ctx context.Context, ri RPCInfo) context.Context {
+	return &clientRPCInfoContext{ctx, ri}
+}
+
+type clientRPCInfoContext struct {
+	context.Context
+	ri RPCInfo
+}
+
+func (c *clientRPCInfoContext) Value(key any) any {
+	switch key.(type) {
+	case ctxRPCInfoKeyType:
+		return c.ri
+	case internal.UnaryCallKey:
+		return nil
+	default:
+		return c.Context.Value(key)
+	}
+}
+
 // GetRPCInfo gets RPCInfo from ctx.
 // Returns nil if not found.
 func GetRPCInfo(ctx context.Context) RPCInfo {

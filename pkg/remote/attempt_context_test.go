@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/cloudwego/kitex/pkg/rpcinfo"
 )
 
 func TestAttemptContextParentCancelPropagates(t *testing.T) {
@@ -92,5 +94,42 @@ func TestUnaryCallFinishesOnce(t *testing.T) {
 	call.FinishClient(context.Background(), nil)
 	if lc.finishes != 1 {
 		t.Fatalf("ClientFinish called %d times", lc.finishes)
+	}
+}
+
+func TestClientCallContextInheritsCancellation(t *testing.T) {
+	parent, cancel := context.WithCancelCause(context.Background())
+	inbound := WithUnaryCall(parent, &UnaryCall{})
+	ri := rpcinfo.NewRPCInfo(nil, nil, nil, nil, nil)
+	child := rpcinfo.NewCtxWithClientRPCInfo(inbound, ri)
+	if rpcinfo.GetRPCInfo(child) != ri || UnaryCallFromContext(child) != nil ||
+		UnaryCallFromContext(inbound) == nil || child.Done() != parent.Done() {
+		t.Fatal("incorrect call scope")
+	}
+	cause := errors.New("caller canceled")
+	cancel(cause)
+	if child.Err() != context.Canceled || context.Cause(child) != cause {
+		t.Fatal("caller cancellation was lost")
+	}
+}
+
+func BenchmarkClientCallContext(b *testing.B) {
+	parent := WithUnaryCall(context.Background(), &UnaryCall{})
+	ri := rpcinfo.NewRPCInfo(nil, nil, nil, nil, nil)
+	for _, tc := range []struct {
+		name string
+		bind func(context.Context, rpcinfo.RPCInfo) context.Context
+	}{
+		{"original", rpcinfo.NewCtxWithRPCInfo},
+		{"scoped", rpcinfo.NewCtxWithClientRPCInfo},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				ctx := tc.bind(parent, ri)
+				_ = rpcinfo.GetRPCInfo(ctx)
+				_ = UnaryCallFromContext(ctx)
+			}
+		})
 	}
 }

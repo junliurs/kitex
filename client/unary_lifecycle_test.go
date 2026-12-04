@@ -18,6 +18,8 @@ import (
 	"github.com/cloudwego/kitex/pkg/endpoint"
 	"github.com/cloudwego/kitex/pkg/remote"
 	thriftcodec "github.com/cloudwego/kitex/pkg/remote/codec/thrift"
+	"github.com/cloudwego/kitex/pkg/remote/trans"
+	netpolltrans "github.com/cloudwego/kitex/pkg/remote/trans/netpoll"
 	"github.com/cloudwego/kitex/pkg/retry"
 	"github.com/cloudwego/kitex/pkg/rpcinfo"
 	"github.com/cloudwego/kitex/pkg/rpcinfo/remoteinfo"
@@ -183,6 +185,116 @@ func (m *unaryMeta) ReadMeta(ctx context.Context, msg remote.Message) (context.C
 		return ctx, m.read(msg)
 	}
 	return ctx, nil
+}
+
+// The inbound call is pooled by the server. Even a client without a
+// lifecycle must start a new transport scope when the handler forwards ctx.
+func TestNestedUnaryCallScope(t *testing.T) {
+	type traceKey struct{}
+	parent, cancel := context.WithTimeout(context.WithValue(context.Background(), traceKey{}, "outer-span"), time.Minute)
+	defer cancel()
+	deadline, _ := parent.Deadline()
+	var wrongFinish, prepares, finishes atomic.Int32
+	outer := remote.NewUnaryCall(&unaryHooks{finish: func(context.Context, *remote.UnaryCall) error {
+		wrongFinish.Add(1)
+		return errors.New("client finished the inbound call")
+	}})
+	defer outer.Recycle()
+	outer.Started = true
+	ctx := remote.WithUnaryCall(parent, outer)
+	addr, echo := startUnaryServer(t, nil)
+	check := func(ctx context.Context) error {
+		if got, ok := ctx.Deadline(); !ok || got.After(deadline) || ctx.Value(traceKey{}) != "outer-span" {
+			return errors.New("lost caller metadata or deadline")
+		}
+		return nil
+	}
+	mw := client.WithMiddleware(func(next endpoint.Endpoint) endpoint.Endpoint {
+		return func(ctx context.Context, req, resp interface{}) error {
+			if err := check(ctx); err != nil {
+				return err
+			}
+			if remote.UnaryCallFromContext(ctx) != nil {
+				return errors.New("client middleware inherited the inbound call")
+			}
+			return next(ctx, req, resp)
+		}
+	})
+	plain, err := testservice.NewClient("direct", client.WithHostPorts(addr), client.WithTransportProtocol(transport.TTHeaderFramed), mw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hooks := &unaryHooks{prepare: func(ctx context.Context, call *remote.UnaryCall) error {
+		prepares.Add(1)
+		if call == outer || remote.UnaryCallFromContext(ctx) != call {
+			return errors.New("prepare received the wrong call")
+		}
+		// A client hook can itself call an ordinary client before its own I/O.
+		_, err := plain.EchoPingPong(ctx, &kt.Request{Message: "nested"})
+		return err
+	}, finish: func(ctx context.Context, c *remote.UnaryCall) error {
+		finishes.Add(1)
+		return check(ctx)
+	}}
+	managed := unaryClient(t, addr, hooks, mw)
+	for _, cli := range []testservice.Client{plain, managed} {
+		got, err := cli.EchoPingPong(ctx, &kt.Request{Message: "from-handler"})
+		if err != nil || got == nil || got.Message != "echo:from-handler" {
+			t.Fatalf("nested call: response=%v err=%v", got, err)
+		}
+	}
+	if outer.Finished || outer.Conn != nil || !outer.WriteStart.IsZero() ||
+		wrongFinish.Load() != 0 || prepares.Load() != 1 || finishes.Load() != 1 || echo.calls.Load() != 3 {
+		t.Fatalf("wrong call ownership: outer finished=%v callbacks=%d/%d/%d echoes=%d",
+			outer.Finished, wrongFinish.Load(), prepares.Load(), finishes.Load(), echo.calls.Load())
+	}
+}
+
+func TestForwardedServerCallFinishesOnServer(t *testing.T) {
+	downstream, echo := startUnaryServer(t, nil)
+	dial := func(addr string) testservice.Client {
+		t.Helper()
+		cli, err := testservice.NewClient("plain", client.WithHostPorts(addr), client.WithTransportProtocol(transport.TTHeaderFramed))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cli
+	}
+	nextHop := dial(downstream)
+	completed := make(chan struct{}, 1)
+	upstream, _ := startUnaryServer(t, &unaryHooks{
+		finish: func(context.Context, *remote.UnaryCall) error {
+			return errors.New("client finished a live server call")
+		},
+		complete: func(context.Context, *remote.UnaryCall) error {
+			completed <- struct{}{}
+			return nil
+		},
+	}, server.WithMiddleware(func(next endpoint.Endpoint) endpoint.Endpoint {
+		return func(ctx context.Context, req, resp interface{}) error {
+			call := remote.UnaryCallFromContext(ctx)
+			if call == nil || !call.Started {
+				return errors.New("missing server call")
+			}
+			conn := call.Conn
+			if _, err := nextHop.EchoPingPong(ctx, &kt.Request{Message: "forwarded"}); err != nil {
+				return err
+			}
+			if call.Finished || call.Conn != conn || !call.WriteStart.IsZero() {
+				return errors.New("nested transport mutated server call")
+			}
+			return next(ctx, req, resp)
+		}
+	}))
+	res, err := dial(upstream).EchoPingPong(context.Background(), &kt.Request{Message: "outer"})
+	if err != nil || res == nil || res.Message != "echo:outer" || echo.calls.Load() != 1 {
+		t.Fatalf("forwarded RPC: response=%v err=%v echoes=%d", res, err, echo.calls.Load())
+	}
+	select {
+	case <-completed:
+	case <-time.After(time.Second):
+		t.Fatal("server lifecycle was not completed")
+	}
 }
 
 func TestUnaryLifecycleNetwork(t *testing.T) {
@@ -629,7 +741,28 @@ func TestUnaryLifecycleIOErrors(t *testing.T) {
 	}
 }
 
+type failingFlush struct {
+	remote.ByteBuffer
+	err error
+}
+
+func (b failingFlush) Flush() error { return b.err }
+
+type failingFlushTransport struct {
+	trans.Extension
+	err error
+}
+
+func (f failingFlushTransport) NewTransHandler(opt *remote.ServerOption) (remote.ServerTransHandler, error) {
+	return trans.NewDefaultSvrTransHandler(opt, f)
+}
+
+func (f failingFlushTransport) NewWriteByteBuffer(ctx context.Context, conn net.Conn, msg remote.Message) remote.ByteBuffer {
+	return failingFlush{f.Extension.NewWriteByteBuffer(ctx, conn, msg), f.err}
+}
+
 func TestUnaryLifecycleResponseErrors(t *testing.T) {
+	flushErr := errors.New("injected flush error")
 	for _, stage := range []string{"metadata", "response", "marshal", "encode", "flush"} {
 		t.Run(stage, func(t *testing.T) {
 			completed := make(chan remote.UnaryFailureStage, 1)
@@ -637,8 +770,10 @@ func TestUnaryLifecycleResponseErrors(t *testing.T) {
 				if c.Err == nil {
 					t.Error("missing server error")
 				}
-				if stage == "flush" && (c.WriteStart.IsZero() || c.WriteEnd.Before(c.WriteStart)) {
-					t.Error("missing failed flush timing")
+				if stage == "flush" {
+					if !errors.Is(c.Err, flushErr) || c.WriteStart.IsZero() || c.WriteEnd.Before(c.WriteStart) {
+						t.Errorf("failed flush: err=%v start=%v end=%v", c.Err, c.WriteStart, c.WriteEnd)
+					}
 				}
 				completed <- c.FailureStage
 				return nil
@@ -657,7 +792,7 @@ func TestUnaryLifecycleResponseErrors(t *testing.T) {
 					return nil
 				}
 			case "flush":
-				sh.response = func(ctx context.Context, c *remote.UnaryCall) error { return c.Conn.Close() }
+				opts = append(opts, server.WithTransHandlerFactory(failingFlushTransport{netpolltrans.NewNetpollConnExtension(), flushErr}))
 			}
 			addr, _ := startUnaryServer(t, sh, opts...)
 			cli := unaryClient(t, addr, &unaryHooks{})

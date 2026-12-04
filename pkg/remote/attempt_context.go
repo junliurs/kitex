@@ -5,6 +5,8 @@ import (
 	"net"
 	"sync"
 	"time"
+
+	"github.com/cloudwego/kitex/internal"
 )
 
 // AttemptContext is the single context carried through one RPC attempt. It
@@ -264,10 +266,8 @@ func (a *AttemptContext) Cancel(err error) {
 // Value implements context.Context: the attempt's UnaryCall first, then the
 // parent chain.
 func (a *AttemptContext) Value(key any) any {
-	if a.call != nil {
-		if _, ok := key.(unaryCallKey); ok {
-			return a.call
-		}
+	if _, ok := key.(internal.UnaryCallKey); ok {
+		return a.call
 	}
 	return a.Context.Value(key)
 }
