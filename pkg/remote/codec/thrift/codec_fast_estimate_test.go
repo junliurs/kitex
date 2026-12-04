@@ -108,6 +108,16 @@ func marshalFastMsg(t *testing.T, msg *sizeFastMsg) []byte {
 	return append([]byte(nil), w.Bytes()...)
 }
 
+// enableFastMarshalEstimate turns the opt-in estimate path on for one test and
+// restores the package default afterwards.
+func enableFastMarshalEstimate(t *testing.T) {
+	t.Helper()
+	// Run the once guard first so it does not overwrite the forced value.
+	fastMarshalEstimateOn()
+	fastMarshalEstimateEnabled = true
+	t.Cleanup(func() { fastMarshalEstimateEnabled = false })
+}
+
 func resetFastMarshalHints() {
 	fastMarshalHints = sync.Map{}
 	atomic.StoreInt64(&fastMarshalHits, 0)
@@ -116,6 +126,7 @@ func resetFastMarshalHints() {
 }
 
 func TestFastMarshalEstimateMatchesExact(t *testing.T) {
+	enableFastMarshalEstimate(t)
 	resetFastMarshalHints()
 	// first call per type takes the exact BLength path and seeds the hint
 	exact := marshalFastMsg(t, &sizeFastMsg{n: 100})
@@ -128,6 +139,7 @@ func TestFastMarshalEstimateMatchesExact(t *testing.T) {
 }
 
 func TestFastMarshalEstimateGrowsAndShrinks(t *testing.T) {
+	enableFastMarshalEstimate(t)
 	resetFastMarshalHints()
 	sizes := []int{100, 100, 400, 2000, 2000, 64, 300000}
 	for _, n := range sizes {
@@ -143,6 +155,7 @@ func TestFastMarshalEstimateGrowsAndShrinks(t *testing.T) {
 }
 
 func TestFastMarshalEstimateFallsBack(t *testing.T) {
+	enableFastMarshalEstimate(t)
 	resetFastMarshalHints()
 	// seed a tiny hint, then ask for a payload far beyond three doublings
 	seed := marshalFastMsg(t, &sizeFastMsg{n: 16})

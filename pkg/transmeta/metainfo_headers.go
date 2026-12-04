@@ -13,18 +13,18 @@ var forwardMetaPrefixes = []string{metainfo.PrefixTransient, metainfo.PrefixPers
 
 // metainfoPairsEnabled selects the pair-based server metainfo path. Read once
 // at init so the same binary can run both paths for a same-load comparison.
-var metainfoPairsEnabled = os.Getenv("KITEX_METAINFO_PAIRS") == "1"
+var metainfoPairsEnabled = os.Getenv("KITEX_METAINFO_PAIRS") != "0"
 
 // metainfoDirectEnabled builds the node from classified entries in one pass
-// over the shared block. Off by default for a same-binary comparison.
-var metainfoDirectEnabled = os.Getenv("KITEX_METAINFO_DIRECT") == "1"
+// over the shared block. On by default; set the variable to 0 for a same-binary comparison.
+var metainfoDirectEnabled = os.Getenv("KITEX_METAINFO_DIRECT") != "0"
 
 // metainfoBorrowEnabled keeps the node's key and value strings pointing into
 // the shared block. They are valid until the message is recycled; every
 // observer must copy what it retains beyond the request. Off by default for a
 // same-binary comparison.
 var metainfoBorrowEnabled = os.Getenv("KITEX_METAINFO_BORROW") == "1"
-var serverMetaContextEnabled = os.Getenv("KITEX_META_CONTEXT") == "1"
+var serverMetaContextEnabled = os.Getenv("KITEX_META_CONTEXT") != "0"
 
 // metainfoHeaderPairs collects forward metainfo pairs straight from the header
 // block, cloning only matching keys and values.

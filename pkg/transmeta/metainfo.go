@@ -30,8 +30,8 @@ import (
 )
 
 // backwardInlineEnabled switches WriteMeta to the snapshot iteration path that
-// avoids the intermediate map copy. Off by default for same-binary comparison.
-var backwardInlineEnabled = os.Getenv("KITEX_BACKWARD_INLINE") == "1"
+// avoids the intermediate map copy. On by default; set the variable to 0 for a same-binary comparison.
+var backwardInlineEnabled = os.Getenv("KITEX_BACKWARD_INLINE") != "0"
 
 // singletons .
 var (

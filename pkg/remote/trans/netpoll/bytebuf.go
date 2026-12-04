@@ -151,6 +151,22 @@ func (b *netpollByteBuffer) ReadString(n int) (s string, err error) {
 	return
 }
 
+// ReadBinaryFull is the optional exact-copy operation for a TTHeader block.
+func (b *netpollByteBuffer) ReadBinaryFull(dst []byte) (bool, error) {
+	if b.status&remote.BitReadable == 0 {
+		return false, nil
+	}
+	r, ok := b.reader.(interface{ ReadFullInto([]byte) error })
+	if !ok {
+		return false, nil
+	}
+	if err := r.ReadFullInto(dst); err != nil {
+		return true, err
+	}
+	b.readSize += len(dst)
+	return true, nil
+}
+
 // ReadBinary like ReadString.
 // Returns a copy of original buffer.
 func (b *netpollByteBuffer) ReadBinary(p []byte) (n int, err error) {

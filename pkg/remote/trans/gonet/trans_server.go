@@ -97,6 +97,12 @@ func (ts *transServer) BootstrapServer(ln net.Listener) error {
 func (ts *transServer) serveConn(ctx context.Context, conn net.Conn) (err error) {
 	defer transRecover(ctx, conn, "serveConn")
 
+	// Match the netpoll transport: small unary responses must not wait for
+	// Nagle/delayed ACK, which otherwise adds multi-millisecond tail latency.
+	if tc, ok := conn.(*net.TCPConn); ok {
+		_ = tc.SetNoDelay(true)
+	}
+
 	ts.connCount.Inc()
 	bc := newSvrConn(conn)
 	defer func() {

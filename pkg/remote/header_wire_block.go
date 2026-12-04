@@ -9,10 +9,10 @@ import (
 	"github.com/cloudwego/gopkg/protocol/ttheader"
 )
 
-var wireHeaderBlockEnabled = os.Getenv("KITEX_TTHEADER_WIRE_BLOCK") == "1"
+var wireHeaderBlockEnabled = os.Getenv("KITEX_TTHEADER_WIRE_BLOCK") != "0"
 var wireHeaderReadInto = os.Getenv("KITEX_TTHEADER_READ_INTO") == "1"
-var wireHeaderFastHash = os.Getenv("KITEX_TTHEADER_FAST_HASH") == "1"
-var wireShortKeyFilter = os.Getenv("KITEX_TTHEADER_SHORT_KEY_FILTER") == "1"
+var wireHeaderFastHash = os.Getenv("KITEX_TTHEADER_FAST_HASH") != "0"
+var wireShortKeyFilter = os.Getenv("KITEX_TTHEADER_SHORT_KEY_FILTER") != "0"
 var wirePackedDirectory = os.Getenv("KITEX_TTHEADER_PACKED_DIRECTORY") == "1"
 var wireHeaderSeed = maphash.MakeSeed()
 
