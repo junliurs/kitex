@@ -49,4 +49,8 @@ require (
 	golang.org/x/text v0.14.0 // indirect
 )
 
-replace github.com/bytedance/gopkg => github.com/junliurs/bytedance-gopkg v0.0.0-20261123000458-d29695b6974e
+replace github.com/bytedance/gopkg => github.com/junliurs/bytedance-gopkg v0.0.0-20261204165611-e5c15f12ff34
+
+replace github.com/cloudwego/gopkg => github.com/junliurs/cloudwego-gopkg v0.0.0-20261204101536-8036ac2f0433
+
+replace github.com/cloudwego/netpoll => github.com/junliurs/netpoll v0.0.0-20261205094624-6a18dc25ba82
