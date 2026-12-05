@@ -254,6 +254,20 @@ func (b *netpollByteBuffer) Flush() (err error) {
 	return b.writer.Flush()
 }
 
+// FlushDeferred flushes the buffer and reports the real write result through
+// done when the transport defers the send to its batch epilogue.
+func (b *netpollByteBuffer) FlushDeferred(done func(error)) (bool, error) {
+	if b.status&remote.BitWritable == 0 {
+		return false, errors.New("unwritable buffer, cannot support Flush")
+	}
+	if fd, ok := b.writer.(interface {
+		FlushDeferred(func(error)) (bool, error)
+	}); ok {
+		return fd.FlushDeferred(done)
+	}
+	return false, b.writer.Flush()
+}
+
 // NewBuffer returns a new writable remote.ByteBuffer.
 func (b *netpollByteBuffer) NewBuffer() remote.ByteBuffer {
 	return NewWriterByteBuffer(netpoll.NewLinkBuffer())

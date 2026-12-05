@@ -71,12 +71,16 @@ type UnaryCall struct {
 	MetaPrepared                    bool
 	Started                         bool
 	Finished                        bool
+	// WriteDeferred means the transport owns the write result and completes
+	// the lifecycle after the send resolves. The request epilogue must not
+	// complete, recycle or reset this call.
+	WriteDeferred bool
 	// DeclaredProtocol is the client transport protocol from the original
 	// config. ClientPrepare may change the effective wire protocol; the
 	// response lifecycle check must use the declared protocol instead.
 	DeclaredProtocol transport.Protocol
 	Lifecycle        UnaryLifecycle
-	dialer                          Dialer
+	dialer           Dialer
 }
 
 type UnaryWire struct {

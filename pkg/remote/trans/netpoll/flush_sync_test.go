@@ -32,59 +32,68 @@ import (
 	"github.com/cloudwego/kitex/pkg/utils"
 )
 
-type syncFlushCodec struct{}
+type flushCodec struct{}
 
-func (syncFlushCodec) Name() string { return "sync-flush" }
+func (flushCodec) Name() string { return "flush" }
 
-func (syncFlushCodec) Encode(context.Context, remote.Message, remote.ByteBuffer) error {
+func (flushCodec) Encode(context.Context, remote.Message, remote.ByteBuffer) error {
 	return nil
 }
 
-func (syncFlushCodec) Decode(context.Context, remote.Message, remote.ByteBuffer) error {
+func (flushCodec) Decode(context.Context, remote.Message, remote.ByteBuffer) error {
 	return nil
 }
 
-func (syncFlushCodec) PrepareUnaryWire(context.Context, remote.Message, *remote.UnaryCall) error {
+func (flushCodec) PrepareUnaryWire(context.Context, remote.Message, *remote.UnaryCall) error {
 	return nil
 }
 
-type syncFlushLifecycle struct {
+type flushLifecycle struct {
 	called bool
 	err    error
 }
 
-func (*syncFlushLifecycle) ClientPrepare(context.Context, *remote.UnaryCall) error { return nil }
-func (*syncFlushLifecycle) ClientFinish(context.Context, *remote.UnaryCall) error  { return nil }
-func (*syncFlushLifecycle) ServerBegin(context.Context, *remote.UnaryCall) error   { return nil }
-func (*syncFlushLifecycle) ServerResponse(context.Context, *remote.UnaryCall) error {
+func (*flushLifecycle) ClientPrepare(context.Context, *remote.UnaryCall) error { return nil }
+func (*flushLifecycle) ClientFinish(context.Context, *remote.UnaryCall) error  { return nil }
+func (*flushLifecycle) ServerBegin(context.Context, *remote.UnaryCall) error   { return nil }
+func (*flushLifecycle) ServerResponse(context.Context, *remote.UnaryCall) error {
 	return nil
 }
 
-func (l *syncFlushLifecycle) ServerComplete(_ context.Context, c *remote.UnaryCall) error {
+func (l *flushLifecycle) ServerComplete(_ context.Context, c *remote.UnaryCall) error {
 	l.called = true
 	l.err = c.Err
 	return nil
 }
 
-// syncFlushConn adds the optional synchronous flush used by the server write
-// path on top of the netpoll connection mock.
-type syncFlushConn struct {
-	*MockNetpollConn
-	err    error
-	called bool
+// flushWriter reports the write result either immediately or through the
+// deferred completion used by the batch transport.
+type flushWriter struct {
+	*MockNetpollWriter
+	deferred bool
+	err      error
+	done     func(error)
+	called   bool
 }
 
-func (c *syncFlushConn) FlushSync() error {
-	c.called = true
-	return c.err
+func (w *flushWriter) FlushDeferred(done func(error)) (bool, error) {
+	w.called = true
+	if w.deferred {
+		w.done = done
+		return true, nil
+	}
+	return false, w.err
 }
 
-func newSyncFlushHandler(t *testing.T, lifecycle *syncFlushLifecycle) remote.ServerTransHandler {
+func newFlushHandler(t *testing.T, lifecycle *flushLifecycle) remote.ServerTransHandler {
 	t.Helper()
 	handler, err := trans.NewDefaultSvrTransHandler(&remote.ServerOption{
-		Codec:       syncFlushCodec{},
+		Codec:       flushCodec{},
 		SvcSearcher: mocksremote.NewDefaultSvcSearcher(),
 		Option:      remote.Option{UnaryLifecycle: lifecycle},
+		InitOrResetRPCInfoFunc: func(ri rpcinfo.RPCInfo, _ net.Addr) rpcinfo.RPCInfo {
+			return ri
+		},
 	}, NewNetpollConnExtension())
 	if err != nil {
 		t.Fatal(err)
@@ -92,23 +101,18 @@ func newSyncFlushHandler(t *testing.T, lifecycle *syncFlushLifecycle) remote.Ser
 	return handler
 }
 
-func newSyncFlushConn(flushErr error) *syncFlushConn {
-	return &syncFlushConn{
-		MockNetpollConn: &MockNetpollConn{
-			Conn: mocks.Conn{
-				RemoteAddrFunc: func() net.Addr {
-					return utils.NewNetAddr("tcp", "test addr")
-				},
-			},
-			WriterFunc: func() netpoll.Writer {
-				return &MockNetpollWriter{FlushFunc: func() error { return nil }}
+func newFlushConn(writer *flushWriter) *MockNetpollConn {
+	return &MockNetpollConn{
+		Conn: mocks.Conn{
+			RemoteAddrFunc: func() net.Addr {
+				return utils.NewNetAddr("tcp", "test addr")
 			},
 		},
-		err: flushErr,
+		WriterFunc: func() netpoll.Writer { return writer },
 	}
 }
 
-func newSyncFlushMessage() remote.Message {
+func newFlushMessage() remote.Message {
 	ri := rpcinfo.NewRPCInfo(
 		rpcinfo.EmptyEndpointInfo(),
 		nil,
@@ -119,45 +123,62 @@ func newSyncFlushMessage() remote.Message {
 	return remote.NewMessageWithSharedHeaders(nil, ri, remote.Reply, remote.Server, false)
 }
 
-// The adaptive transport defers Flush to the batch epilogue. A governed server
-// write must wait for the real send result, so ServerComplete sees the failure
-// instead of completing the request as a success.
-func TestServerWriteCompletesWithSyncFlushError(t *testing.T) {
+// A non-batching transport reports the write result before returning, and the
+// lifecycle completes with that error.
+func TestServerWriteCompletesWithFlushError(t *testing.T) {
 	flushErr := errors.New("connection write timeout")
-	lifecycle := &syncFlushLifecycle{}
-	handler := newSyncFlushHandler(t, lifecycle)
-	conn := newSyncFlushConn(flushErr)
+	lifecycle := &flushLifecycle{}
+	handler := newFlushHandler(t, lifecycle)
+	writer := &flushWriter{MockNetpollWriter: &MockNetpollWriter{}, err: flushErr}
+	conn := newFlushConn(writer)
 
 	call := remote.NewUnaryCall(lifecycle)
 	call.Started = true
 	ctx := remote.WithUnaryCall(context.Background(), call)
 
-	_, err := handler.Write(ctx, conn, newSyncFlushMessage())
+	_, err := handler.Write(ctx, conn, newFlushMessage())
 	if !errors.Is(err, flushErr) {
 		t.Fatalf("Write error %v, want %v", err, flushErr)
 	}
-	if !conn.called {
-		t.Fatal("Write did not use the synchronous flush")
+	if !writer.called {
+		t.Fatal("Write did not use the flush capability")
 	}
 	if !lifecycle.called || !errors.Is(lifecycle.err, flushErr) {
 		t.Fatalf("ServerComplete err %v, want %v", lifecycle.err, flushErr)
 	}
 }
 
-// Without a governed call the deferred flush is kept, so the batch epilogue
-// still owns the send.
-func TestServerWriteKeepsDeferredFlushWithoutCall(t *testing.T) {
-	lifecycle := &syncFlushLifecycle{}
-	handler := newSyncFlushHandler(t, lifecycle)
-	conn := newSyncFlushConn(errors.New("unused"))
+// A batching transport owns the write. Write must not complete the lifecycle
+// or flush a second time; the batch result completes it.
+func TestServerWriteDefersCompletionToFlushResult(t *testing.T) {
+	lifecycle := &flushLifecycle{}
+	handler := newFlushHandler(t, lifecycle)
+	writer := &flushWriter{MockNetpollWriter: &MockNetpollWriter{}, deferred: true}
+	conn := newFlushConn(writer)
 
-	if _, err := handler.Write(context.Background(), conn, newSyncFlushMessage()); err != nil {
+	call := remote.NewUnaryCall(lifecycle)
+	call.Started = true
+	ctx := remote.WithUnaryCall(context.Background(), call)
+
+	if _, err := handler.Write(ctx, conn, newFlushMessage()); err != nil {
 		t.Fatal(err)
 	}
-	if conn.called {
-		t.Fatal("Write used the synchronous flush without a governed call")
+	if !writer.called || writer.done == nil {
+		t.Fatal("Write did not register the deferred completion")
+	}
+	if !call.WriteDeferred {
+		t.Fatal("Write did not mark the call as deferred")
 	}
 	if lifecycle.called {
-		t.Fatal("ServerComplete ran without a governed call")
+		t.Fatal("lifecycle completed before the write result")
+	}
+
+	flushErr := errors.New("connection write timeout")
+	writer.done(flushErr)
+	if !lifecycle.called || !errors.Is(lifecycle.err, flushErr) {
+		t.Fatalf("ServerComplete err %v, want %v", lifecycle.err, flushErr)
+	}
+	if call.Started {
+		t.Fatal("deferred call was not recycled")
 	}
 }

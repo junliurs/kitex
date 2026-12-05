@@ -81,16 +81,19 @@ func (t *svrTransHandler) Write(ctx context.Context, conn net.Conn, sendMsg remo
 	var bufWriter remote.ByteBuffer
 	failureStage := remote.UnaryFailureSend
 	ri := sendMsg.RPCInfo()
+	call := remote.UnaryCallFromContext(ctx)
 	rpcinfo.Record(ctx, ri, stats.WriteStart, nil)
 	defer func() {
-		if call := remote.UnaryCallFromContext(ctx); call != nil {
+		if call != nil {
 			if err != nil {
 				call.FailureStage = failureStage
 			}
 			if !call.WriteStart.IsZero() {
 				call.WriteEnd = time.Now()
 			}
-			err = call.CompleteServer(ctx, err)
+			if !call.WriteDeferred {
+				err = call.CompleteServer(ctx, err)
+			}
 		}
 		t.ext.ReleaseBuffer(bufWriter, err)
 		rpcinfo.Record(ctx, ri, stats.WriteFinish, err)
@@ -101,7 +104,7 @@ func (t *svrTransHandler) Write(ctx context.Context, conn net.Conn, sendMsg remo
 	}
 
 	bufWriter = t.ext.NewWriteByteBuffer(ctx, conn, sendMsg)
-	if call := remote.UnaryCallFromContext(ctx); call != nil {
+	if call != nil {
 		call.Response = sendMsg
 		preparer, ok := t.codec.(interface {
 			PrepareUnaryWire(context.Context, remote.Message, *remote.UnaryCall) error
@@ -123,21 +126,49 @@ func (t *svrTransHandler) Write(ctx context.Context, conn net.Conn, sendMsg remo
 	if err != nil {
 		return ctx, err
 	}
-	call := remote.UnaryCallFromContext(ctx)
 	if call != nil {
 		call.WriteStart = time.Now()
 	}
-	err = bufWriter.Flush()
-	if err == nil && call != nil {
-		// The adaptive netpoll transport defers Flush to the batch epilogue,
-		// which would complete the lifecycle before the real send result is
-		// known. Governed RPCs wait for the write so ServerComplete sees a
-		// failed send.
-		if flusher, ok := conn.(interface{ FlushSync() error }); ok {
-			err = flusher.FlushSync()
+	if call != nil {
+		// A governed write reports the real send result. The batch transport
+		// owns the write and completes the lifecycle after its epilogue, so
+		// this path flushes exactly once.
+		if flusher, ok := bufWriter.(interface {
+			FlushDeferred(func(error)) (bool, error)
+		}); ok {
+			// Set the marker before the transport can queue the result; the
+			// request epilogue must leave the call alone from here.
+			call.WriteDeferred = true
+			deferred, flushErr := flusher.FlushDeferred(func(writeErr error) {
+				t.completeDeferredWrite(ctx, conn, call, writeErr)
+			})
+			if deferred {
+				return ctx, nil
+			}
+			call.WriteDeferred = false
+			return ctx, flushErr
 		}
 	}
-	return ctx, err
+	return ctx, bufWriter.Flush()
+}
+
+// completeDeferredWrite finishes a governed request after the transport has
+// reported the real write result. The request epilogue left the call and its
+// messages for this function to complete and recycle.
+func (t *svrTransHandler) completeDeferredWrite(ctx context.Context, conn net.Conn, call *remote.UnaryCall, writeErr error) {
+	ri := call.Response.RPCInfo()
+	if writeErr != nil {
+		call.FailureStage = remote.UnaryFailureSend
+		call.Err = writeErr
+	}
+	call.CompleteServer(ctx, writeErr)
+	req, resp := call.Request, call.Response
+	call.Recycle()
+	remote.RecycleMessage(req)
+	remote.RecycleMessage(resp)
+	if rpcinfo.PoolEnabled() {
+		t.opt.InitOrResetRPCInfoFunc(ri, conn.RemoteAddr())
+	}
 }
 
 // Read implements the remote.ServerTransHandler interface.
@@ -250,18 +281,22 @@ func (t *svrTransHandler) OnRead(ctx context.Context, conn net.Conn) (err error)
 			if call.FailureStage == remote.UnaryFailureSend && call.Err != nil {
 				err = call.Err
 			}
-			err = call.CompleteServer(ctx, err)
+			if !call.WriteDeferred {
+				err = call.CompleteServer(ctx, err)
+			}
 		}
 		t.finishTracer(ctx, ri, err, conn, panicErr)
 		t.finishProfiler(ctx)
-		if call != nil {
+		if call != nil && !call.WriteDeferred {
 			call.Recycle()
 		}
-		remote.RecycleMessage(recvMsg)
-		remote.RecycleMessage(sendMsg)
-		// reset rpcinfo for reuse
-		if rpcinfo.PoolEnabled() {
-			t.opt.InitOrResetRPCInfoFunc(ri, conn.RemoteAddr())
+		if call == nil || !call.WriteDeferred {
+			remote.RecycleMessage(recvMsg)
+			remote.RecycleMessage(sendMsg)
+			// reset rpcinfo for reuse
+			if rpcinfo.PoolEnabled() {
+				t.opt.InitOrResetRPCInfoFunc(ri, conn.RemoteAddr())
+			}
 		}
 		if err != nil && !closeConnOutsideIfErr {
 			// when error is not nil, outside will close conn,
