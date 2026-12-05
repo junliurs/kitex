@@ -161,13 +161,18 @@ func (t *svrTransHandler) completeDeferredWrite(ctx context.Context, conn net.Co
 		call.FailureStage = remote.UnaryFailureSend
 		call.Err = writeErr
 	}
-	call.CompleteServer(ctx, writeErr)
+	completeErr := call.CompleteServer(ctx, writeErr)
 	req, resp := call.Request, call.Response
 	call.Recycle()
 	remote.RecycleMessage(req)
 	remote.RecycleMessage(resp)
 	if rpcinfo.PoolEnabled() {
 		t.opt.InitOrResetRPCInfoFunc(ri, conn.RemoteAddr())
+	}
+	if completeErr != nil && writeErr == nil {
+		// The synchronous path returns this error and the transport closes
+		// the connection; the deferred path has to do it here.
+		_ = conn.Close()
 	}
 }
 
