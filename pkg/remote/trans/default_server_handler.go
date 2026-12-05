@@ -88,10 +88,10 @@ func (t *svrTransHandler) Write(ctx context.Context, conn net.Conn, sendMsg remo
 			if err != nil {
 				call.FailureStage = failureStage
 			}
-			if !call.WriteStart.IsZero() {
-				call.WriteEnd = time.Now()
-			}
 			if !call.WriteDeferred {
+				if !call.WriteStart.IsZero() {
+					call.WriteEnd = time.Now()
+				}
 				err = call.CompleteServer(ctx, err)
 			}
 		}
@@ -128,24 +128,16 @@ func (t *svrTransHandler) Write(ctx context.Context, conn net.Conn, sendMsg remo
 	}
 	if call != nil {
 		call.WriteStart = time.Now()
-	}
-	if call != nil {
 		// A governed write reports the real send result. The batch transport
 		// owns the write and completes the lifecycle after its epilogue, so
 		// this path flushes exactly once.
 		if flusher, ok := bufWriter.(interface {
 			FlushDeferred(func(error)) (bool, error)
 		}); ok {
-			// Set the marker before the transport can queue the result; the
-			// request epilogue must leave the call alone from here.
-			call.WriteDeferred = true
 			deferred, flushErr := flusher.FlushDeferred(func(writeErr error) {
 				t.completeDeferredWrite(ctx, conn, call, writeErr)
 			})
-			if deferred {
-				return ctx, nil
-			}
-			call.WriteDeferred = false
+			call.WriteDeferred = deferred
 			return ctx, flushErr
 		}
 	}
@@ -157,23 +149,24 @@ func (t *svrTransHandler) Write(ctx context.Context, conn net.Conn, sendMsg remo
 // messages for this function to complete and recycle.
 func (t *svrTransHandler) completeDeferredWrite(ctx context.Context, conn net.Conn, call *remote.UnaryCall, writeErr error) {
 	ri := call.Response.RPCInfo()
+	req, resp := call.Request, call.Response
+	var completeErr error
+	defer func() {
+		remote.RecycleMessage(req)
+		remote.RecycleMessage(resp)
+		t.resetRequestRPCInfo(ri, conn.RemoteAddr())
+		call.Recycle()
+		if completeErr != nil && writeErr == nil {
+			// The synchronous path returns this error to the transport.
+			_ = conn.Close()
+		}
+	}()
+	call.WriteEnd = time.Now()
 	if writeErr != nil {
 		call.FailureStage = remote.UnaryFailureSend
 		call.Err = writeErr
 	}
-	completeErr := call.CompleteServer(ctx, writeErr)
-	req, resp := call.Request, call.Response
-	call.Recycle()
-	remote.RecycleMessage(req)
-	remote.RecycleMessage(resp)
-	if rpcinfo.PoolEnabled() {
-		t.opt.InitOrResetRPCInfoFunc(ri, conn.RemoteAddr())
-	}
-	if completeErr != nil && writeErr == nil {
-		// The synchronous path returns this error and the transport closes
-		// the connection; the deferred path has to do it here.
-		_ = conn.Close()
-	}
+	completeErr = call.CompleteServer(ctx, writeErr)
 }
 
 // Read implements the remote.ServerTransHandler interface.
@@ -292,15 +285,17 @@ func (t *svrTransHandler) OnRead(ctx context.Context, conn net.Conn) (err error)
 		}
 		t.finishTracer(ctx, ri, err, conn, panicErr)
 		t.finishProfiler(ctx)
-		if call != nil && !call.WriteDeferred {
-			call.Recycle()
-		}
-		if call == nil || !call.WriteDeferred {
+		if call != nil && call.WriteDeferred {
+			// An exception reply can take over the call's response slot.
+			if sendMsg != call.Response {
+				remote.RecycleMessage(sendMsg)
+			}
+		} else {
 			remote.RecycleMessage(recvMsg)
 			remote.RecycleMessage(sendMsg)
-			// reset rpcinfo for reuse
-			if rpcinfo.PoolEnabled() {
-				t.opt.InitOrResetRPCInfoFunc(ri, conn.RemoteAddr())
+			t.resetRequestRPCInfo(ri, conn.RemoteAddr())
+			if call != nil {
+				call.Recycle()
 			}
 		}
 		if err != nil && !closeConnOutsideIfErr {
@@ -487,10 +482,19 @@ func (t *svrTransHandler) finishTracer(ctx context.Context, ri rpcinfo.RPCInfo, 
 		err = nil
 	}
 	t.opt.TracerCtl.DoFinish(ctx, ri, err)
-	// for server side, rpcinfo is reused on connection, clear the rpc stats info but keep the level config
-	sl := ri.Stats().Level()
-	rpcStats.Reset()
-	rpcStats.SetLevel(sl)
+}
+
+// Deferred lifecycles still need the request's byte counts and stats after
+// tracing has finished. Clear them when the request state is released.
+func (t *svrTransHandler) resetRequestRPCInfo(ri rpcinfo.RPCInfo, addr net.Addr) {
+	if rpcStats := rpcinfo.AsMutableRPCStats(ri.Stats()); rpcStats != nil {
+		level := ri.Stats().Level()
+		rpcStats.Reset()
+		rpcStats.SetLevel(level)
+	}
+	if rpcinfo.PoolEnabled() {
+		t.opt.InitOrResetRPCInfoFunc(ri, addr)
+	}
 }
 
 func (t *svrTransHandler) startProfiler(ctx context.Context) context.Context {

@@ -79,6 +79,8 @@ github.com/junliurs/cloudwego-gopkg v0.0.0-20261204101536-8036ac2f0433 h1:Jfgvje
 github.com/junliurs/cloudwego-gopkg v0.0.0-20261204101536-8036ac2f0433/go.mod h1:TT9yzxIMKXmPmcUekuOYz49tvFz5fnKrp+sRZR8Uot4=
 github.com/junliurs/netpoll v0.0.0-20261205094624-6a18dc25ba82 h1:OO+w0cxqf9ueiPlhuXUnL3cLDOwvA+r8UF1MkTwFju0=
 github.com/junliurs/netpoll v0.0.0-20261205094624-6a18dc25ba82/go.mod h1:KiNpLI5MX9vR0xj4gKqyioOrHlp8G0XBMqIV9HsvMCc=
+github.com/junliurs/netpoll v0.0.0-20261205174758-9a7021c0dcf1 h1:DceDonDW95UHEjFbTbGhSm1NVNxkZQjDjuya5hF787o=
+github.com/junliurs/netpoll v0.0.0-20261205174758-9a7021c0dcf1/go.mod h1:KiNpLI5MX9vR0xj4gKqyioOrHlp8G0XBMqIV9HsvMCc=
 github.com/kisielk/gotool v1.0.0/go.mod h1:XhKaO+MFFWcvkIS/tQcRk01m1F5IRFswLeQ+oQHNcck=
 github.com/klauspost/cpuid/v2 v2.2.9 h1:66ze0taIn2H33fBvCkXuv9BmCwDfafmiIVpKV9kKGuY=
 github.com/klauspost/cpuid/v2 v2.2.9/go.mod h1:rqkxqrZ1EhYM9G+hXH7YdowN5R5RGN6NK4QwQ3WMXF8=

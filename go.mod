@@ -53,4 +53,4 @@ replace github.com/bytedance/gopkg => github.com/junliurs/bytedance-gopkg v0.0.0
 
 replace github.com/cloudwego/gopkg => github.com/junliurs/cloudwego-gopkg v0.0.0-20261204101536-8036ac2f0433
 
-replace github.com/cloudwego/netpoll => github.com/junliurs/netpoll v0.0.0-20261205094624-6a18dc25ba82
+replace github.com/cloudwego/netpoll => github.com/junliurs/netpoll v0.0.0-20261205174758-9a7021c0dcf1
