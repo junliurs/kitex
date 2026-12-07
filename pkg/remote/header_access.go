@@ -634,7 +634,7 @@ func (a HeaderAccess) DecodeTTHeader(ctx context.Context, in bufiox.Reader) (tth
 func (ti *transInfo) decodeShared(ctx context.Context, in bufiox.Reader) (ttheader.DecodeParam, error) {
 	var p ttheader.DecodeParam
 	var err error
-	if !ti.shared.response && !ti.shared.block.used {
+	if !ti.shared.occupied() {
 		p, err = ttheader.DecodeToBlock(ctx, in, ti)
 	} else {
 		p, err = ttheader.DecodeTo(ctx, in, ti)
