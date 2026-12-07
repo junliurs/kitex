@@ -54,6 +54,13 @@ func (s *sharedFields) empty() bool {
 	return s.block.count == 0
 }
 
+// occupied reports whether the block already holds entries. Native can write
+// the block without setting used, so sync before inspecting it.
+func (s *sharedFields) occupied() bool {
+	s.sync()
+	return s.block.used || s.block.count != 0
+}
+
 func (s *sharedFields) entry(i int) []byte {
 	end := len(s.block.data) - i*headerBlockEntrySize
 	return s.block.data[end-headerBlockEntrySize : end]

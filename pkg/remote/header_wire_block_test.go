@@ -105,10 +105,10 @@ func observeWireHeader(t *testing.T, frame []byte, prepare func(HeaderAccess)) w
 
 // observeWireDecode drives one gopkg decoder directly so the whole-section
 // block path can be compared with the per-entry path on the same wire.
-func observeWireDecode(t *testing.T, frame []byte, block bool, prepare func(HeaderAccess)) wireObservation {
+func observeWireDecode(t *testing.T, frame []byte, block, response bool, prepare func(HeaderAccess)) wireObservation {
 	t.Helper()
 	ti := newTransInfo().(*transInfo)
-	h := enableShared(ti, false)
+	h := enableShared(ti, response)
 	if prepare != nil {
 		prepare(h)
 	}
@@ -148,10 +148,10 @@ func observeWireDecode(t *testing.T, frame []byte, block bool, prepare func(Head
 // DecodeToBlock is the default request path. Keep the per-entry decoder as
 // the reference and compare results, cursors and error text on the same wire.
 func TestTTHeaderDecodeToBlockEquivalence(t *testing.T) {
-	compare := func(t *testing.T, frame []byte, prepare func(HeaderAccess)) {
+	compare := func(t *testing.T, frame []byte, response bool, prepare func(HeaderAccess)) {
 		t.Helper()
-		want := observeWireDecode(t, frame, false, prepare)
-		if got := observeWireDecode(t, frame, true, prepare); !reflect.DeepEqual(got, want) {
+		want := observeWireDecode(t, frame, false, response, prepare)
+		if got := observeWireDecode(t, frame, true, response, prepare); !reflect.DeepEqual(got, want) {
 			t.Fatalf("different observations for %d bytes: got %+v; want %+v", len(frame), got, want)
 		}
 	}
@@ -191,19 +191,60 @@ func TestTTHeaderDecodeToBlockEquivalence(t *testing.T) {
 		{"id-then-acl", appendWireString(append(withI32(mixed), byte(ttheader.InfoIDACLToken)), "token")}, {"acl-then-id", both},
 		{"late-duplicates", dup}, {"bad-after-acl", bad}, {"unknown-group", []byte{0, 0, 255}},
 	} {
-		t.Run(c.name, func(t *testing.T) { compare(t, testWireFrame(c.info), nil) })
+		t.Run(c.name, func(t *testing.T) { compare(t, testWireFrame(c.info), false, nil) })
+		t.Run("response/"+c.name, func(t *testing.T) { compare(t, testWireFrame(c.info), true, nil) })
 	}
 	// Exercise the original error text and input cursor both when the outer
 	// header is truncated and when a field inside a complete header is truncated.
 	frame := testWireFrame(small)
 	for end := 0; end < len(frame); end++ {
-		compare(t, frame[:end], nil)
+		compare(t, frame[:end], false, nil)
+		compare(t, frame[:end], true, nil)
 	}
 	for end := 2; end < len(small); end++ {
-		compare(t, testWireFrame(small[:end]), nil)
+		compare(t, testWireFrame(small[:end]), false, nil)
+		compare(t, testWireFrame(small[:end]), true, nil)
 	}
-	compare(t, testWireFrame(mixed), func(h HeaderAccess) { h.SetNativeMetadata(1, "prior-metadata") })
-	compare(t, testWireFrame(bad), func(h HeaderAccess) { h.SetString("existing", "prior-entry") })
+	compare(t, testWireFrame(mixed), false, func(h HeaderAccess) { h.SetNativeMetadata(1, "prior-metadata") })
+	compare(t, testWireFrame(mixed), true, func(h HeaderAccess) { h.SetNativeMetadata(1, "prior-metadata") })
+	compare(t, testWireFrame(bad), false, func(h HeaderAccess) { h.SetString("existing", "prior-entry") })
+	compare(t, testWireFrame(bad), true, func(h HeaderAccess) { h.SetString("existing", "prior-entry") })
+}
+
+// TestTTHeaderResponseBlockKinds proves the whole-section decoder stores the
+// response kinds and leaves the request metadata slots empty.
+func TestTTHeaderResponseBlockKinds(t *testing.T) {
+	ti := newTransInfo().(*transInfo)
+	h := enableShared(ti, true)
+	defer func() { ti.sharedBuffer.block.pins.release() }()
+	if !ti.DecodeHeaderBlock(testWireInfo(4), 2) {
+		t.Fatal("response whole-section decode rejected")
+	}
+	var sawStr, sawInt bool
+	for i := 0; i < ti.shared.block.count; i++ {
+		switch binary.LittleEndian.Uint16(ti.shared.entry(i)) {
+		case 4:
+			sawStr = true
+		case 10:
+			sawInt = true
+		default:
+			t.Fatalf("entry %d has non-response kind %d", i, binary.LittleEndian.Uint16(ti.shared.entry(i)))
+		}
+	}
+	if !sawStr || !sawInt {
+		t.Fatalf("response kinds missing: str=%t int=%t", sawStr, sawInt)
+	}
+	for i := 0; i < headerBlockMetadataSize; i++ {
+		if value := nativeBlockMetadata(h, i); value != "" {
+			t.Fatalf("response metadata slot %d was written: %q", i, value)
+		}
+	}
+	if h.String("sc") == "" {
+		t.Fatal("response string header missing")
+	}
+	if _, ok := h.IntValue(3); !ok {
+		t.Fatal("response int header missing")
+	}
 }
 
 func TestTTHeaderWireBlockAdmission(t *testing.T) {
@@ -239,8 +280,8 @@ func TestTTHeaderWireBlockAdmission(t *testing.T) {
 		t.Fatal("overwrote existing metadata")
 	}
 	enableShared(ti, true)
-	if ti.DecodeHeaderBlock(testWireInfo(4), 2) {
-		t.Fatal("unexpected response fast path")
+	if !ti.DecodeHeaderBlock(testWireInfo(4), 2) {
+		t.Fatal("response whole-section decode rejected")
 	}
 	ti.sharedBuffer.block.pins.release()
 }

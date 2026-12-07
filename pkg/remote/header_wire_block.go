@@ -35,7 +35,7 @@ type wireHeaderDecoder struct {
 // ReadHeaderInfo fills the final block data area when the input can copy
 // exactly one section without consuming a short or timed-out read.
 func (ti *transInfo) ReadHeaderInfo(in bufiox.Reader, size int) ([]byte, error) {
-	if size <= 0 || size > wireBlockMaxInfo || ti.shared == nil || ti.shared.response || ti.shared.block.used {
+	if size <= 0 || size > wireBlockMaxInfo || ti.shared == nil || ti.shared.occupied() {
 		return nil, nil
 	}
 	r, ok := in.(interface{ ReadBinaryFull([]byte) (bool, error) })
@@ -58,10 +58,11 @@ func (ti *transInfo) ReadHeaderInfo(in bufiox.Reader, size int) ([]byte, error) 
 }
 
 // DecodeHeaderBlock is called with the message still private to the decoder.
-// The ordinary path owns response headers and existing metadata or entries.
+// Request and response blocks share the same wire section; an occupied block
+// is merged by the ordinary per-entry decoder instead.
 func (ti *transInfo) DecodeHeaderBlock(info []byte, fieldsAt int) bool {
 	s := ti.shared
-	if s == nil || s.response || s.block.used || fieldsAt < 0 || fieldsAt > len(info) {
+	if s == nil || s.occupied() || fieldsAt < 0 || fieldsAt > len(info) {
 		return false
 	}
 	if wireHeaderDiagEnabled {
@@ -183,10 +184,11 @@ func (d *wireHeaderDecoder) addInt() bool {
 		dynamic = &d.ints[index]
 	}
 	var metadata uint8
-	if int(id) < len(headerMetadataSlot) {
+	if !d.fields.response && int(id) < len(headerMetadataSlot) {
 		metadata = headerMetadataSlot[id]
 	}
-	d.store(3, id, fixed, dynamic, wireSpan{}, value, metadata, false)
+	_, intKind := d.fields.kinds()
+	d.store(intKind, id, fixed, dynamic, wireSpan{}, value, metadata, false)
 	return true
 }
 
@@ -219,13 +221,16 @@ func (d *wireHeaderDecoder) addString(implicitACL bool) bool {
 		dynamic = &d.strings[index]
 	}
 	var metadata uint8
-	switch key {
-	case ttheader.GDPRToken:
-		metadata = 16
-	case "RPC_TRANSIT_secondary-acl-token":
-		metadata = 17
+	if !d.fields.response {
+		switch key {
+		case ttheader.GDPRToken:
+			metadata = 16
+		case "RPC_TRANSIT_secondary-acl-token":
+			metadata = 17
+		}
 	}
-	d.store(2, 0, fixed, dynamic, keySpan, value, metadata, implicitACL)
+	strKind, _ := d.fields.kinds()
+	d.store(strKind, 0, fixed, dynamic, keySpan, value, metadata, implicitACL)
 	return true
 }
 
