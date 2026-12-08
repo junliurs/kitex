@@ -159,15 +159,17 @@ func (c *UnaryCall) DialTimeout(network, address string, timeout time.Duration) 
 	return c.dialer.DialTimeout(network, address, timeout)
 }
 
-// CheckUnaryLifecycle validates the server-side lifecycle protocol. Clients may
-// additionally use bare Framed; see CheckUnaryLifecycleRole.
+// CheckUnaryLifecycle validates the server-side lifecycle protocol. Servers
+// accept the raw Thrift wires; see CheckUnaryLifecycleRole.
 func CheckUnaryLifecycle(ri rpcinfo.RPCInfo) error {
 	return CheckUnaryLifecycleRole(ri, Server)
 }
 
 // CheckUnaryLifecycleRole validates the protocol for the given message role.
-// Server lifecycle stays on TTHeader/TTHeaderFramed. Client lifecycle also
-// accepts bare Framed so a Framed client can be wired to MeshLib egress.
+// Server lifecycle accepts the raw Thrift wires (bare Framed and Buffered) so
+// MeshLib ingress matches the sidecar. Client lifecycle accepts bare Framed so
+// a Framed client can be wired to MeshLib egress; an explicit PurePayload
+// client stays rejected because its declared wire has no header to drain.
 func CheckUnaryLifecycleRole(ri rpcinfo.RPCInfo, role RPCRole) error {
 	return CheckUnaryLifecycleRoleProtocol(ri, ri.Config().TransportProtocol(), role)
 }
@@ -208,7 +210,12 @@ func unaryLifecycleTransportAllowed(tp transport.Protocol, role RPCRole) bool {
 	if tp == transport.TTHeader || tp == transport.TTHeaderFramed {
 		return true
 	}
-	return role == Client && tp == transport.Framed
+	if role == Client {
+		return tp == transport.Framed
+	}
+	// MeshLib ingress matches the sidecar: raw Framed and Buffered Thrift
+	// requests reach the native lifecycle without a TTHeader.
+	return tp == transport.Framed || tp == transport.PurePayload
 }
 
 func RefreshUnaryRPCInfo(msg Message, conn net.Conn) {
@@ -234,8 +241,15 @@ func RefreshUnaryRPCInfo(msg Message, conn net.Conn) {
 			if changed {
 				from.SetAddress(addr)
 			}
-			from.SetServiceName(headers.Int(transmeta.FromService))
-			from.SetMethod(headers.Int(transmeta.FromMethod))
+			// Raw Thrift ingress carries no TTHeader. The base meta handler
+			// already filled From from the Thrift Base; keep it instead of
+			// clearing it with the absent header values.
+			if v := headers.Int(transmeta.FromService); v != "" {
+				from.SetServiceName(v)
+			}
+			if v := headers.Int(transmeta.FromMethod); v != "" {
+				from.SetMethod(v)
+			}
 		}
 	} else if changed {
 		if to := remoteinfo.AsRemoteInfo(ri.To()); to != nil {

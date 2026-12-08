@@ -30,7 +30,8 @@ func TestCheckUnaryLifecycleRole(t *testing.T) {
 		{name: "client-grpc", tp: transport.GRPC, role: Client, wantErr: true},
 		{name: "server-ttheader", tp: transport.TTHeader, role: Server},
 		{name: "server-ttheader-framed", tp: transport.TTHeaderFramed, role: Server},
-		{name: "server-framed", tp: transport.Framed, role: Server, wantErr: true},
+		{name: "server-framed", tp: transport.Framed, role: Server},
+		{name: "server-pure-payload", tp: transport.PurePayload, role: Server},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -138,5 +139,25 @@ func TestRefreshUnaryRPCInfoAddress(t *testing.T) {
 				t.Fatal("deleted address did not restore the real peer")
 			}
 		})
+	}
+}
+
+func TestRefreshUnaryRPCInfoKeepsBaseCaller(t *testing.T) {
+	initial := utils.NewNetAddr("tcp", "127.0.0.1:8000")
+	peer := utils.NewNetAddr("tcp", "127.0.0.1:9000")
+	conn := &unaryAddressConn{addr: peer}
+	// The base meta handler fills From from the Thrift Base before the
+	// lifecycle runs. A raw request has no TTHeader to refresh it from.
+	from := rpcinfo.NewEndpointInfo("base.caller", "", initial, nil)
+	ri := rpcinfo.NewRPCInfo(from, nil, rpcinfo.NewInvocation("", ""), rpcinfo.NewRPCConfig(), nil)
+	defer rpcinfo.PutRPCInfo(ri)
+	msg := NewMessage(nil, ri, Call, Server)
+	defer RecycleMessage(msg)
+	RefreshUnaryRPCInfo(msg, conn)
+	if got := from.ServiceName(); got != "base.caller" {
+		t.Fatalf("From service = %q, want the base caller", got)
+	}
+	if from.Address() != peer {
+		t.Fatalf("From address = %v, want %v", from.Address(), peer)
 	}
 }
