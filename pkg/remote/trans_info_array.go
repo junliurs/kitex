@@ -9,11 +9,11 @@ func proxylessArrayMessage(ri rpcinfo.RPCInfo, msgType MessageType) bool {
 	if ri == nil || ri.Config() == nil || ri.Config().PayloadCodec() != serviceinfo.Thrift {
 		return false
 	}
-	if msgType != Call && msgType != Reply && msgType != Exception {
+	if msgType != Call && msgType != Reply && msgType != Exception && msgType != Oneway {
 		return false
 	}
 	if inv := ri.Invocation(); inv != nil {
-		if m := inv.MethodInfo(); m != nil && (m.OneWay() || m.StreamingMode() != serviceinfo.StreamingNone) {
+		if m := inv.MethodInfo(); m != nil && m.StreamingMode() != serviceinfo.StreamingNone {
 			return false
 		}
 	}
