@@ -302,12 +302,14 @@ func (o *Options) initRemoteOpt() {
 	}
 	// configure ttheader streaming
 	if o.Configs.TransportProtocol()&transport.TTHeaderStreaming == transport.TTHeaderStreaming {
-		if o.PoolCfg != nil && *o.PoolCfg == zero {
-			// configure short conn pool
-			o.TTHeaderStreamingOptions.TransportOptions = append(o.TTHeaderStreamingOptions.TransportOptions, ttstream.WithClientShortConnPool())
+		if o.RemoteOpt.TTHeaderStreamingCliHandlerFactory == nil {
+			if o.PoolCfg != nil && *o.PoolCfg == zero {
+				// configure short conn pool
+				o.TTHeaderStreamingOptions.TransportOptions = append(o.TTHeaderStreamingOptions.TransportOptions, ttstream.WithClientShortConnPool())
+			}
+			o.TTHeaderStreamingOptions.TransportOptions = append(o.TTHeaderStreamingOptions.TransportOptions, ttstream.WithClientTraceController(o.TracerCtl))
+			o.RemoteOpt.TTHeaderStreamingCliHandlerFactory = ttstream.NewCliTransHandlerFactory(o.TTHeaderStreamingOptions.TransportOptions...)
 		}
-		o.TTHeaderStreamingOptions.TransportOptions = append(o.TTHeaderStreamingOptions.TransportOptions, ttstream.WithClientTraceController(o.TracerCtl))
-		o.RemoteOpt.TTHeaderStreamingCliHandlerFactory = ttstream.NewCliTransHandlerFactory(o.TTHeaderStreamingOptions.TransportOptions...)
 	}
 	if o.RemoteOpt.ConnPool == nil {
 		if o.PoolCfg != nil {

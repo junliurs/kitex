@@ -38,6 +38,7 @@ import (
 	"github.com/cloudwego/kitex/pkg/rpcinfo"
 	"github.com/cloudwego/kitex/pkg/serviceinfo"
 	"github.com/cloudwego/kitex/pkg/streaming"
+	"github.com/cloudwego/kitex/transport"
 )
 
 // Streaming client streaming interface for code generate
@@ -118,7 +119,9 @@ func (kc *kClient) Stream(ctx context.Context, method string, request, response 
 // StreamX implements the Streaming interface
 func (kc *kClient) StreamX(ctx context.Context, method string) (streaming.ClientStream, error) {
 	if kc.opt.RemoteOpt.UnaryLifecycle != nil {
-		return nil, remote.ErrUnaryLifecycleProtocol
+		if kc.opt.Configs.TransportProtocol()&transport.TTHeaderStreaming == 0 || kc.opt.RemoteOpt.TTHeaderStreamingCliHandlerFactory == nil {
+			return nil, remote.ErrUnaryLifecycleProtocol
+		}
 	}
 	if !kc.inited {
 		panic("client not initialized")
