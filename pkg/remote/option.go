@@ -152,8 +152,22 @@ type ClientOption struct {
 	GRPCStreamingCliHandlerFactory ClientTransHandlerFactory
 	GRPCStreamingConnPool          ConnPool
 
+	// Optional in-process gRPC ring hooks (bypass nphttp2 when configured).
+	GRPCUnaryInvoker  GRPCUnaryInvoker
+	GRPCStreamFactory GRPCStreamFactory
+
 	// for ttheader streaming, only used for streaming call
 	TTHeaderStreamingCliHandlerFactory ClientStreamFactory
+}
+
+// GRPCUnaryInvoker executes a unary gRPC call without nphttp2.
+type GRPCUnaryInvoker interface {
+	InvokeGRPCUnary(ctx context.Context, ri rpcinfo.RPCInfo, req, resp interface{}) error
+}
+
+// GRPCStreamFactory opens a client-side gRPC stream without nphttp2.
+type GRPCStreamFactory interface {
+	NewStream(ctx context.Context, ri rpcinfo.RPCInfo) (streaming.ClientStream, error)
 }
 
 type TTHeaderStreamingOption struct {
