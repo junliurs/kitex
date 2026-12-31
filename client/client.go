@@ -154,7 +154,11 @@ func (kc *kClient) checkOptions() (err error) {
 		return errors.New("service name is required")
 	}
 	if kc.unaryLifecycle() != nil {
-		if err := remote.CheckUnaryLifecycleConfig(kc.svcInfo.PayloadCodec, kc.opt.Configs.TransportProtocol(), remote.Client); err != nil {
+		tp := kc.opt.Configs.TransportProtocol()
+		// Streaming calls use their own handler factory; unary calls purify the
+		// protocol and never carry the streaming bits.
+		tp &^= transport.TTHeaderStreaming | transport.GRPCStreaming
+		if err := remote.CheckUnaryLifecycleConfig(kc.svcInfo.PayloadCodec, tp, remote.Client); err != nil {
 			return err
 		}
 		if kc.opt.Proxy != nil || kc.opt.WarmUpOption != nil {
