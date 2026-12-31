@@ -163,6 +163,11 @@ func (e *Exception) setOrAppendCancelPath(cancelPath string) *Exception {
 	return e
 }
 
+// CancelPath returns the cascading cancel path recorded on this exception.
+func (e *Exception) CancelPath() string {
+	return e.cancelPath
+}
+
 func (e *Exception) isCancelPathSet() bool {
 	return e.bitSet&setCancelPath != 0
 }
