@@ -39,47 +39,65 @@ type serverLimiterHandler struct {
 	qpsLimitPostDecode bool
 }
 
-// OnActive implements the remote.InboundHandler interface.
-func (l *serverLimiterHandler) OnActive(ctx context.Context, conn net.Conn) (context.Context, error) {
+// AcquireQPS acquires one request permit and reports overload. It is exported
+// through method set for transports that bypass TransPipeline (in-process rings).
+func (l *serverLimiterHandler) AcquireQPS(ctx context.Context) error {
+	if l.qpsLimit.Acquire(ctx) {
+		return nil
+	}
+	if l.reporter != nil {
+		l.reporter.QPSOverloadReport()
+	}
+	return kerrors.ErrQPSOverLimit
+}
+
+// QPSPostDecode reports whether the QPS limiter should run after request decode.
+func (l *serverLimiterHandler) QPSPostDecode() bool { return l.qpsLimitPostDecode }
+
+// AcquireConn acquires one connection permit and reports overload.
+func (l *serverLimiterHandler) AcquireConn(ctx context.Context) error {
 	if l.connLimit.Acquire(ctx) {
-		return ctx, nil
+		return nil
 	}
 	if l.reporter != nil {
 		l.reporter.ConnOverloadReport()
 	}
-	return ctx, kerrors.ErrConnOverLimit
+	return kerrors.ErrConnOverLimit
+}
+
+// ReleaseConn releases one connection permit.
+func (l *serverLimiterHandler) ReleaseConn(ctx context.Context) { l.connLimit.Release(ctx) }
+
+// OnActive implements the remote.InboundHandler interface.
+func (l *serverLimiterHandler) OnActive(ctx context.Context, conn net.Conn) (context.Context, error) {
+	if err := l.AcquireConn(ctx); err != nil {
+		return ctx, err
+	}
+	return ctx, nil
 }
 
 // OnRead implements the remote.InboundHandler interface.
 func (l *serverLimiterHandler) OnRead(ctx context.Context, conn net.Conn) (context.Context, error) {
 	if !l.qpsLimitPostDecode {
-		if l.qpsLimit.Acquire(ctx) {
-			return ctx, nil
+		if err := l.AcquireQPS(ctx); err != nil {
+			return ctx, err
 		}
-		if l.reporter != nil {
-			l.reporter.QPSOverloadReport()
-		}
-		return ctx, kerrors.ErrQPSOverLimit
 	}
 	return ctx, nil
 }
 
 // OnInactive implements the remote.InboundHandler interface.
 func (l *serverLimiterHandler) OnInactive(ctx context.Context, conn net.Conn) context.Context {
-	l.connLimit.Release(ctx)
+	l.ReleaseConn(ctx)
 	return ctx
 }
 
 // OnMessage implements the remote.InboundHandler interface.
 func (l *serverLimiterHandler) OnMessage(ctx context.Context, args, result remote.Message) (context.Context, error) {
 	if l.qpsLimitPostDecode {
-		if l.qpsLimit.Acquire(ctx) {
-			return ctx, nil
+		if err := l.AcquireQPS(ctx); err != nil {
+			return ctx, err
 		}
-		if l.reporter != nil {
-			l.reporter.QPSOverloadReport()
-		}
-		return ctx, kerrors.ErrQPSOverLimit
 	}
 	return ctx, nil
 }
