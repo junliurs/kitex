@@ -545,7 +545,7 @@ func (c *defaultCodec) PeekUnaryRequestHeader(ctx context.Context, message remot
 	}
 	ri := message.RPCInfo()
 	if ri == nil || ri.Config() == nil ||
-		ri.Config().PayloadCodec() != serviceinfo.Thrift ||
+		(ri.Config().PayloadCodec() != serviceinfo.Thrift && ri.Config().PayloadCodec() != serviceinfo.Protobuf) ||
 		ri.Config().TransportProtocol()&transport.TTHeader == 0 {
 		return false, nil
 	}
@@ -559,7 +559,11 @@ func (c *defaultCodec) PeekUnaryRequestHeader(ctx context.Context, message remot
 	}
 	header := binary.BigEndian.Uint32(prefix)
 	msgType := thrift.TMessageType(header & 0x0000ffff)
-	if header&MagicMask != ThriftV1Magic || msgType != thrift.CALL {
+	expectedMagic := uint32(ThriftV1Magic)
+	if ri.Config().PayloadCodec() == serviceinfo.Protobuf {
+		expectedMagic = ProtobufV1Magic
+	}
+	if header&MagicMask != expectedMagic || msgType != thrift.CALL {
 		return false, nil
 	}
 	nameLen := int(int32(binary.BigEndian.Uint32(prefix[Size32:])))

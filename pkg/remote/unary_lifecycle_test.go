@@ -59,6 +59,28 @@ func TestCheckUnaryLifecycleRole(t *testing.T) {
 	}
 }
 
+func TestCheckUnaryLifecycleConfigProtobuf(t *testing.T) {
+	allowed := []transport.Protocol{transport.TTHeaderFramed, transport.Framed}
+	for _, tp := range allowed {
+		for _, role := range []RPCRole{Client, Server} {
+			if err := CheckUnaryLifecycleConfig(serviceinfo.Protobuf, tp, role); err != nil {
+				t.Fatalf("protobuf tp=%v role=%v err=%v", tp, role, err)
+			}
+		}
+	}
+	rejected := []transport.Protocol{
+		transport.PurePayload, transport.TTHeader, transport.GRPC,
+		transport.GRPCStreaming, transport.TTHeaderStreaming,
+	}
+	for _, tp := range rejected {
+		for _, role := range []RPCRole{Client, Server} {
+			if err := CheckUnaryLifecycleConfig(serviceinfo.Protobuf, tp, role); !errors.Is(err, ErrUnaryLifecycleProtocol) {
+				t.Fatalf("protobuf tp=%v role=%v err=%v, want ErrUnaryLifecycleProtocol", tp, role, err)
+			}
+		}
+	}
+}
+
 func TestCheckUnaryLifecycleRoleProtocolUsesDeclared(t *testing.T) {
 	cfg := rpcinfo.NewRPCConfig()
 	mutable := rpcinfo.AsMutableRPCConfig(cfg)

@@ -613,10 +613,22 @@ func CheckUnaryLifecycleRoleProtocol(ri rpcinfo.RPCInfo, tp transport.Protocol, 
 // CheckUnaryLifecycleConfig validates the client construction-time protocol
 // surface: Thrift payload and a lifecycle-capable transport for the role.
 func CheckUnaryLifecycleConfig(payloadCodec serviceinfo.PayloadCodec, tp transport.Protocol, role RPCRole) error {
-	if payloadCodec != serviceinfo.Thrift || !unaryLifecycleTransportAllowed(tp, role) {
+	if payloadCodec == serviceinfo.Thrift {
+		if !unaryLifecycleTransportAllowed(tp, role) {
+			return ErrUnaryLifecycleProtocol
+		}
+		return nil
+	}
+	if payloadCodec == serviceinfo.Protobuf {
+		// Kitex Protobuf unary requires a framed wire (bare Framed or
+		// TTHeaderFramed); gRPC / gRPCStreaming / PurePayload / unframed
+		// TTHeader stay rejected.
+		if tp == transport.TTHeaderFramed || tp == transport.Framed {
+			return nil
+		}
 		return ErrUnaryLifecycleProtocol
 	}
-	return nil
+	return ErrUnaryLifecycleProtocol
 }
 
 func unaryLifecycleTransportAllowed(tp transport.Protocol, role RPCRole) bool {

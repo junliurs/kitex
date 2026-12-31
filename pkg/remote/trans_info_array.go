@@ -6,7 +6,8 @@ import (
 )
 
 func proxylessArrayMessage(ri rpcinfo.RPCInfo, msgType MessageType) bool {
-	if ri == nil || ri.Config() == nil || ri.Config().PayloadCodec() != serviceinfo.Thrift {
+	if ri == nil || ri.Config() == nil ||
+		(ri.Config().PayloadCodec() != serviceinfo.Thrift && ri.Config().PayloadCodec() != serviceinfo.Protobuf) {
 		return false
 	}
 	if msgType != Call && msgType != Reply && msgType != Exception && msgType != Oneway {
