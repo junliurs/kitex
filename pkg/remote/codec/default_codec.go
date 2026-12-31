@@ -25,11 +25,13 @@ import (
 	"github.com/cloudwego/gopkg/protocol/ttheader"
 	"github.com/cloudwego/netpoll"
 
+	"github.com/cloudwego/kitex/pkg/kerrors"
 	"github.com/cloudwego/kitex/pkg/remote"
 	"github.com/cloudwego/kitex/pkg/remote/codec/perrors"
 	netpolltrans "github.com/cloudwego/kitex/pkg/remote/trans/netpoll"
 	"github.com/cloudwego/kitex/pkg/rpcinfo"
 	"github.com/cloudwego/kitex/pkg/serviceinfo"
+	"github.com/cloudwego/kitex/pkg/stats"
 	"github.com/cloudwego/kitex/transport"
 )
 
@@ -670,6 +672,42 @@ func (c *defaultCodec) MaxPayloadSize() int {
 		return 0
 	}
 	return c.MaxSize
+}
+
+// GeneratePayloadChecksum generates and attaches the payload checksum header
+// for a request whose payload bytes were encoded outside Encode().
+func (c *defaultCodec) GeneratePayloadChecksum(ctx context.Context, message remote.Message, outboundPayload []byte) error {
+	if c == nil || c.PayloadValidator == nil {
+		return nil
+	}
+	return payloadChecksumGenerate(ctx, c.PayloadValidator, outboundPayload, message)
+}
+
+// ValidatePayloadChecksum validates a response payload against the checksum
+// header parsed into message metadata, matching payloadChecksumValidate without
+// requiring a ByteBuffer reader.
+func (c *defaultCodec) ValidatePayloadChecksum(ctx context.Context, message remote.Message, inboundPayload []byte) (err error) {
+	if c == nil || c.PayloadValidator == nil {
+		return nil
+	}
+	rpcinfo.Record(ctx, message.RPCInfo(), stats.ChecksumValidateStart, nil)
+	defer func() {
+		rpcinfo.Record(ctx, message.RPCInfo(), stats.ChecksumValidateFinish, err)
+	}()
+	ctx = fillRPCInfoBeforeValidate(ctx, message)
+	key := getValidatorKey(ctx, c.PayloadValidator)
+	expectedValue, ok := validatorString(message, key)
+	if !ok {
+		return nil
+	}
+	pass, verr := c.PayloadValidator.Validate(ctx, expectedValue, inboundPayload)
+	if verr != nil {
+		return kerrors.ErrPayloadValidation.WithCause(fmt.Errorf("validation failed, err=%v", verr))
+	}
+	if !pass {
+		return kerrors.ErrPayloadValidation.WithCause(fmt.Errorf("validation failed"))
+	}
+	return nil
 }
 
 // encodeMetaAndPayloadWithPayloadValidator encodes payload and meta with checksum of the payload.
