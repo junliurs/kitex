@@ -177,25 +177,25 @@ func TestAppendForwardSnapshotHasForwardMetaFastPath(t *testing.T) {
 		t.Fatal("BindArenaRequestBlock 2 failed")
 	}
 	h2.SetInt(3, "caller-svc")
-	_, _ = h2.SealArenaRequestBlock()
+	sealed, _ := h2.SealArenaRequestBlock()
 	b := &ti2.shared.block
 	nativeKey, nativeVal := "RPC_PERSIST_native_probe", "v1"
 	keyAt := b.dataEnd
-	copy(arena2[keyAt:], nativeKey)
+	copy(sealed[keyAt:], nativeKey)
 	valAt := keyAt + len(nativeKey)
-	copy(arena2[valAt:], nativeVal)
+	copy(sealed[valAt:], nativeVal)
 	newEnd := valAt + len(nativeVal)
 	newCount := b.count + 1
-	entryAt := len(arena2) - newCount*headerBlockEntrySize
-	ep := arena2[entryAt : entryAt+headerBlockEntrySize]
+	entryAt := len(sealed) - newCount*headerBlockEntrySize
+	ep := sealed[entryAt : entryAt+headerBlockEntrySize]
 	binary.LittleEndian.PutUint16(ep[0:], 2)
 	binary.LittleEndian.PutUint32(ep[4:], 0)
 	binary.LittleEndian.PutUint32(ep[8:], uint32(keyAt))
 	binary.LittleEndian.PutUint32(ep[12:], uint32(len(nativeKey)))
 	binary.LittleEndian.PutUint32(ep[16:], uint32(valAt))
 	binary.LittleEndian.PutUint32(ep[20:], uint32(len(nativeVal)))
-	binary.LittleEndian.PutUint32(arena2[8:], uint32(newEnd))
-	binary.LittleEndian.PutUint32(arena2[12:], uint32(newCount))
+	binary.LittleEndian.PutUint32(sealed[8:], uint32(newEnd))
+	binary.LittleEndian.PutUint32(sealed[12:], uint32(newCount))
 
 	ctxConflict := metainfo.WithPersistentValue(context.Background(), "native_probe", "conflict")
 	_, snapConflict := metainfo.SnapshotForward(ctxConflict)

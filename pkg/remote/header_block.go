@@ -20,7 +20,9 @@ const (
 	headerBlockIntSlots       = 32
 	headerBlockBaseSlotLimit  = 50
 	headerBlockSlotCount      = 76
-	headerBlockInitialSize    = 1024
+	headerBlockInitialSize        = 1024
+	headerBlockArenaCompactSize   = 4096
+	headerBlockArenaSealHeadroom  = 1536
 	// A request header block usually carries ~45 entries plus metadata and
 	// the native fallback area; starting at 8 KiB avoids the 1->2->4->8 KiB
 	// grow/re-pin sequence on the first request.
@@ -82,6 +84,9 @@ type headerBlock struct {
 	// (e.g. an egress ring inline buffer -> dynamic mmap chunk) in place so
 	// header overflow avoids Go heap allocation and a second copy.
 	externalGrow func(minCap int, copyInto func(dst []byte)) []byte
+	// arenaFull holds the full externally bound request buffer when data is
+	// narrowed to the compact 2 KiB window for cache locality.
+	arenaFull []byte
 }
 
 func isForwardMetaKey(key string) bool {
@@ -98,6 +103,7 @@ func (b *headerBlock) recycle() {
 		b.extSlotsUnreliable = false
 		b.hasForwardMeta = false
 		b.externalGrow = nil
+		b.arenaFull = nil
 		return
 	}
 	if b.native {
@@ -136,6 +142,7 @@ func (b *headerBlock) reset() {
 	b.extSlotsUnreliable = false
 	b.hasForwardMeta = false
 	b.externalGrow = nil
+	b.arenaFull = nil
 	if b.external {
 		b.data, b.dataEnd, b.count, b.used, b.grown, b.external = nil, 0, 0, false, false, false
 		return
@@ -200,6 +207,12 @@ func (b *headerBlock) grow(size int) bool {
 		next = len(b.data) * 2
 	}
 	entries := b.count * headerBlockEntrySize
+	if b.external && len(b.arenaFull) > len(b.data) {
+		if b.dataEnd+entries+size <= len(b.arenaFull) {
+			return b.expandArenaFull()
+		}
+		next = len(b.arenaFull) * 2
+	}
 	for next < b.dataEnd+entries+size {
 		next *= 2
 	}
@@ -214,6 +227,7 @@ func (b *headerBlock) grow(size int) bool {
 			copy(dst[len(dst)-entries:], oldData[len(oldData)-entries:])
 		}); len(dst) >= next {
 			b.data = dst
+			b.arenaFull = nil
 			return true
 		}
 	}
@@ -227,6 +241,7 @@ func (b *headerBlock) grow(size int) bool {
 	}
 	b.external = false
 	b.externalGrow = nil
+	b.arenaFull = nil
 	if b.pins != nil {
 		// The old Go buffer is copied; release its pin before pinning the new
 		// backing array so a long-lived reused message does not retain every
@@ -475,6 +490,18 @@ func (a HeaderAccess) SetNativeMetadata(field int, value string) bool {
 	return true
 }
 
+func (b *headerBlock) expandArenaFull() bool {
+	if !b.external || len(b.arenaFull) <= len(b.data) {
+		return false
+	}
+	entries := b.count * headerBlockEntrySize
+	if entries > 0 {
+		copy(b.arenaFull[len(b.arenaFull)-entries:], b.data[len(b.data)-entries:])
+	}
+	b.data = b.arenaFull
+	return true
+}
+
 // BindArenaRequestBlock binds an externally owned (arena) buffer as the backing
 // storage of a shared header block with zero runtime.Pinner allocations.
 func (a HeaderAccess) BindArenaRequestBlock(buf []byte) bool {
@@ -489,7 +516,12 @@ func (a HeaderAccess) BindArenaRequestBlock(buf []byte) bool {
 	}
 	s.reset()
 	copy(buf, headerBlockZero[:])
-	s.block.data = buf
+	s.block.arenaFull = buf
+	if len(buf) > headerBlockArenaCompactSize {
+		s.block.data = buf[:headerBlockArenaCompactSize]
+	} else {
+		s.block.data = buf
+	}
 	s.block.dataEnd = headerBlockHeadSize
 	s.block.count = 0
 	s.block.used = false
@@ -531,6 +563,10 @@ func (a HeaderAccess) SealArenaRequestBlock() ([]byte, bool) {
 			return nil, false
 		}
 	}
+	if s.block.external && len(s.block.arenaFull) > len(s.block.data) &&
+		len(s.block.data)-s.block.count*headerBlockEntrySize-s.block.dataEnd < headerBlockArenaSealHeadroom {
+		s.block.expandArenaFull()
+	}
 	data := s.block.seal()
 	return data, data != nil && s.block.external
 }
@@ -571,6 +607,7 @@ func (a HeaderAccess) BindArenaResponseBlockWithExtSlots(buf []byte, extSlotsAut
 	s.block.grown = false
 	s.block.external = true
 	s.block.externalGrow = nil
+	s.block.arenaFull = nil
 	s.block.extSlotsUnreliable = !extSlotsAuthoritative
 	s.block.hasForwardMeta = count > 0
 	s.block.shortKeysKnown = false
@@ -601,6 +638,7 @@ func (a HeaderAccess) DetachArenaBlock() {
 		s.block.grown = false
 		s.block.external = false
 		s.block.externalGrow = nil
+		s.block.arenaFull = nil
 		s.block.extSlotsUnreliable = false
 		s.block.hasForwardMeta = false
 		s.block.shortKeysKnown = false

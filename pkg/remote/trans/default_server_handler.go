@@ -273,7 +273,9 @@ func (t *svrTransHandler) CompleteDeferredWriteInline(ctx context.Context, conn 
 func (t *svrTransHandler) completeDeferredWriteMode(ctx context.Context, conn net.Conn, call *remote.UnaryCall, writeErr error, inlineReset bool) {
 	ri := call.Response.RPCInfo()
 	req, resp, reuse, inlineReuse := call.Request, call.Response, call.ConnReuse, call.ConnInlineReuse
-	call.WriteEnd = time.Now()
+	if call.WriteEnd.IsZero() {
+		call.WriteEnd = time.Now()
+	}
 	if writeErr != nil {
 		call.FailureStage = remote.UnaryFailureSend
 		call.Err = writeErr
