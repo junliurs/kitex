@@ -106,6 +106,13 @@ func (c *TraceController) HasClientStreamMetaEventHandlers() bool {
 	return len(c.streamRecvHeaderEventHandlers) > 0 || len(c.streamFinishEventHandlers) > 0
 }
 
+// ClientStreamMetaEventHandlerCounts returns the registered recv-header and
+// finish stream event handler counts so callers can distinguish built-in
+// handlers from additional user-installed handlers.
+func (c *TraceController) ClientStreamMetaEventHandlerCounts() (recvHeader, finish int) {
+	return len(c.streamRecvHeaderEventHandlers), len(c.streamFinishEventHandlers)
+}
+
 // AppendServerStreamEventHandler appends a new ServerStreamEventHandler to the controller.
 // nil handler would be ignored.
 func (c *TraceController) AppendServerStreamEventHandler(hdl ServerStreamEventHandler) {
