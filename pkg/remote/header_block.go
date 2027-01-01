@@ -85,7 +85,7 @@ type headerBlock struct {
 	// header overflow avoids Go heap allocation and a second copy.
 	externalGrow func(minCap int, copyInto func(dst []byte)) []byte
 	// arenaFull holds the full externally bound request buffer when data is
-	// narrowed to the compact 2 KiB window for cache locality.
+	// narrowed to the compact 4 KiB window for cache locality.
 	arenaFull []byte
 }
 
