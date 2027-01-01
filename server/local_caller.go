@@ -119,6 +119,17 @@ type localCaller struct {
 // in RPCInfo (equivalent to the remote service name seen by server-side middleware).
 // The server does NOT need to be running (Run() is not required).
 func NewLocalCaller(caller string, svr Server) (LocalCaller, error) {
+	for depth := 0; depth < 16; depth++ {
+		u, ok := svr.(interface{ Unwrap() Server })
+		if !ok {
+			break
+		}
+		inner := u.Unwrap()
+		if inner == nil || inner == svr {
+			break
+		}
+		svr = inner
+	}
 	s, ok := svr.(*server)
 	if !ok {
 		return nil, fmt.Errorf("NewLocalCaller: unsupported Server implementation %T", svr)
