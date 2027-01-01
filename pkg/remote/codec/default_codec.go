@@ -563,7 +563,7 @@ func (c *defaultCodec) PeekUnaryRequestHeader(ctx context.Context, message remot
 	if ri.Config().PayloadCodec() == serviceinfo.Protobuf {
 		expectedMagic = ProtobufV1Magic
 	}
-	if header&MagicMask != expectedMagic || msgType != thrift.CALL {
+	if header&MagicMask != expectedMagic || (msgType != thrift.CALL && msgType != thrift.ONEWAY) {
 		return false, nil
 	}
 	nameLen := int(int32(binary.BigEndian.Uint32(prefix[Size32:])))
