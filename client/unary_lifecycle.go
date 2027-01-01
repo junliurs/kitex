@@ -303,7 +303,9 @@ func (kc *kClient) unaryLifecycleEndpoint(pipe remote.ClientTransHandler) (endpo
 				cli.Recycle()
 			}
 			remote.RecycleMessage(call.Request)
-			remote.RecycleMessage(call.Response)
+			if call.Response != nil {
+				remote.RecycleMessage(call.Response)
+			}
 			call.Recycle()
 		}()
 		if attempt := call.Attempt; attempt != nil {
@@ -440,11 +442,23 @@ func (kc *kClient) unaryLifecycleEndpoint(pipe remote.ClientTransHandler) (endpo
 		// preparation failure to the real parent (123/124) or to the RPC's own
 		// budget (103), never to a derived attempt/WriteMeta deadline.
 		origCtx := ctx
-		call.Request = remote.NewMessageWithSharedHeaders(request, ri, remote.Call, remote.Client, usesShared)
-		call.Response = remote.NewMessageWithSharedHeaders(response, ri, remote.Reply, remote.Client, usesShared)
+		methodInfo := ri.Invocation().MethodInfo()
+		isOneway := methodInfo != nil && methodInfo.OneWay()
+		msgType := remote.Call
+		if isOneway {
+			msgType = remote.Oneway
+		}
+		call.Request = remote.NewMessageWithSharedHeaders(request, ri, msgType, remote.Client, usesShared)
+		if isOneway {
+			call.Response = nil
+		} else {
+			call.Response = remote.NewMessageWithSharedHeaders(response, ri, remote.Reply, remote.Client, usesShared)
+		}
 		if !usesShared {
 			remote.MarkProxylessMessage(call.Request)
-			remote.MarkProxylessMessage(call.Response)
+			if call.Response != nil {
+				remote.MarkProxylessMessage(call.Response)
+			}
 		}
 		call.Request.SetPayloadCodec(kc.opt.RemoteOpt.PayloadCodec)
 		handedOff := false
@@ -460,7 +474,9 @@ func (kc *kClient) unaryLifecycleEndpoint(pipe remote.ClientTransHandler) (endpo
 				}
 				err = call.FinishClient(ctx, err)
 				remote.RecycleMessage(call.Request)
-				remote.RecycleMessage(call.Response)
+				if call.Response != nil {
+					remote.RecycleMessage(call.Response)
+				}
 				call.Recycle()
 			}
 			if actx != nil {

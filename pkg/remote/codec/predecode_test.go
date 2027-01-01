@@ -99,14 +99,15 @@ func TestPeekUnaryRequestHeaderAndFallback(t *testing.T) {
 			call.RequestHeaderPeeked, inv.MethodName(), inv.SeqID(), inv.MethodInfo(), call.RequestWire.MessageType)
 	}
 
-	// Oneway must decline pre-decode peek so it follows normal path.
+	// Oneway is a valid pre-decode peek target: it carries the same leading
+	// binary Thrift CALL header and must not fall back to the slow path.
 	onewayWire := makeTTHeaderFramedThriftReq(t, thrift.ONEWAY, "Mock", 78, []byte{0x00})
 	owMsg, owCall, owBuf := newMsg(transport.TTHeaderFramed, onewayWire)
 	if err := dc.DecodeMeta(ctx, owMsg, owBuf); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := dc.PeekUnaryRequestHeader(ctx, owMsg, owBuf); ok || err != nil || owCall.RequestHeaderPeeked {
-		t.Fatalf("expected Oneway peek=(false,nil,peeked=false), got (%v,%v,%v)", ok, err, owCall.RequestHeaderPeeked)
+	if ok, err := dc.PeekUnaryRequestHeader(ctx, owMsg, owBuf); !ok || err != nil || !owCall.RequestHeaderPeeked {
+		t.Fatalf("expected Oneway peek=(true,nil,peeked=true), got (%v,%v,%v)", ok, err, owCall.RequestHeaderPeeked)
 	}
 
 	// Bare Framed (without TTHeader) must also decline pre-decode peek.
