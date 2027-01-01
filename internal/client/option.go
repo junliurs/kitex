@@ -281,7 +281,7 @@ func (o *Options) initRemoteOpt() {
 	var zero connpool2.IdleConfig
 
 	// configure grpc
-	if o.Configs.TransportProtocol()&transport.GRPC == transport.GRPC {
+	if o.Configs.TransportProtocol()&transport.GRPC == transport.GRPC && o.RemoteOpt.GRPCUnaryInvoker == nil {
 		if o.PoolCfg != nil && *o.PoolCfg == zero {
 			// grpc unary short connection
 			o.GRPCConnectOpts.ShortConn = true
@@ -291,7 +291,7 @@ func (o *Options) initRemoteOpt() {
 		o.RemoteOpt.CliHandlerFactory = nphttp2.NewCliTransHandlerFactory()
 	}
 	// configure grpc streaming
-	if o.Configs.TransportProtocol()&(transport.GRPC|transport.GRPCStreaming) == transport.GRPCStreaming {
+	if o.Configs.TransportProtocol()&(transport.GRPC|transport.GRPCStreaming) == transport.GRPCStreaming && o.RemoteOpt.GRPCStreamFactory == nil {
 		if o.PoolCfg != nil && *o.PoolCfg == zero {
 			// grpc unary short connection
 			o.GRPCConnectOpts.ShortConn = true
@@ -302,12 +302,14 @@ func (o *Options) initRemoteOpt() {
 	}
 	// configure ttheader streaming
 	if o.Configs.TransportProtocol()&transport.TTHeaderStreaming == transport.TTHeaderStreaming {
-		if o.PoolCfg != nil && *o.PoolCfg == zero {
-			// configure short conn pool
-			o.TTHeaderStreamingOptions.TransportOptions = append(o.TTHeaderStreamingOptions.TransportOptions, ttstream.WithClientShortConnPool())
+		if o.RemoteOpt.TTHeaderStreamingCliHandlerFactory == nil {
+			if o.PoolCfg != nil && *o.PoolCfg == zero {
+				// configure short conn pool
+				o.TTHeaderStreamingOptions.TransportOptions = append(o.TTHeaderStreamingOptions.TransportOptions, ttstream.WithClientShortConnPool())
+			}
+			o.TTHeaderStreamingOptions.TransportOptions = append(o.TTHeaderStreamingOptions.TransportOptions, ttstream.WithClientTraceController(o.TracerCtl))
+			o.RemoteOpt.TTHeaderStreamingCliHandlerFactory = ttstream.NewCliTransHandlerFactory(o.TTHeaderStreamingOptions.TransportOptions...)
 		}
-		o.TTHeaderStreamingOptions.TransportOptions = append(o.TTHeaderStreamingOptions.TransportOptions, ttstream.WithClientTraceController(o.TracerCtl))
-		o.RemoteOpt.TTHeaderStreamingCliHandlerFactory = ttstream.NewCliTransHandlerFactory(o.TTHeaderStreamingOptions.TransportOptions...)
 	}
 	if o.RemoteOpt.ConnPool == nil {
 		if o.PoolCfg != nil {

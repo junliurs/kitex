@@ -38,6 +38,7 @@ import (
 	"github.com/cloudwego/kitex/pkg/rpcinfo"
 	"github.com/cloudwego/kitex/pkg/serviceinfo"
 	"github.com/cloudwego/kitex/pkg/streaming"
+	"github.com/cloudwego/kitex/transport"
 )
 
 // Streaming client streaming interface for code generate
@@ -48,9 +49,20 @@ type Streaming interface {
 	StreamX(ctx context.Context, method string) (streaming.ClientStream, error)
 }
 
+func (kc *kClient) allowsStreamingWithUnaryLifecycle() bool {
+	if kc.opt.RemoteOpt == nil {
+		return false
+	}
+	tp := kc.opt.Configs.TransportProtocol()
+	if kc.opt.RemoteOpt.GRPCStreamFactory != nil && tp&(transport.GRPC|transport.GRPCStreaming) != 0 {
+		return true
+	}
+	return kc.opt.RemoteOpt.TTHeaderStreamingCliHandlerFactory != nil && tp&transport.TTHeaderStreaming != 0
+}
+
 // Stream implements the Streaming interface
 func (kc *kClient) Stream(ctx context.Context, method string, request, response interface{}) error {
-	if kc.opt.RemoteOpt.UnaryLifecycle != nil {
+	if kc.opt.RemoteOpt.UnaryLifecycle != nil && !kc.allowsStreamingWithUnaryLifecycle() {
 		return remote.ErrUnaryLifecycleProtocol
 	}
 	if !kc.inited {
@@ -117,7 +129,7 @@ func (kc *kClient) Stream(ctx context.Context, method string, request, response 
 
 // StreamX implements the Streaming interface
 func (kc *kClient) StreamX(ctx context.Context, method string) (streaming.ClientStream, error) {
-	if kc.opt.RemoteOpt.UnaryLifecycle != nil {
+	if kc.opt.RemoteOpt.UnaryLifecycle != nil && !kc.allowsStreamingWithUnaryLifecycle() {
 		return nil, remote.ErrUnaryLifecycleProtocol
 	}
 	if !kc.inited {
@@ -171,6 +183,8 @@ func (kc *kClient) invokeStreamingEndpoint() (endpoint.Endpoint, error) {
 	var err error
 	if kc.opt.RemoteOpt.GRPCStreamingCliHandlerFactory != nil {
 		handler, err = kc.opt.RemoteOpt.GRPCStreamingCliHandlerFactory.NewTransHandler(kc.opt.RemoteOpt)
+	} else if kc.opt.RemoteOpt.GRPCStreamFactory != nil && kc.opt.RemoteOpt.CliHandlerFactory == nil {
+		// Custom gRPC stream factory bypasses ClientTransHandler.
 	} else {
 		handler, err = kc.opt.RemoteOpt.CliHandlerFactory.NewTransHandler(kc.opt.RemoteOpt)
 	}

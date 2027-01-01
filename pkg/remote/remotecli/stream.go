@@ -41,6 +41,14 @@ func NewStream(ctx context.Context, ri rpcinfo.RPCInfo, handler remote.ClientTra
 	tp := ri.Config().TransportProtocol()
 
 	if tp&transport.GRPC == transport.GRPC {
+		// custom gRPC stream factory (e.g. in-process gRPC ring)
+		if opt.GRPCStreamFactory != nil {
+			cs, err := opt.GRPCStreamFactory.NewStream(ctx, ri)
+			if err != nil {
+				return nil, nil, err
+			}
+			return cs, nil, nil
+		}
 		// grpc streaming
 		connPool := opt.GRPCStreamingConnPool
 		if connPool == nil {

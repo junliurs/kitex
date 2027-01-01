@@ -592,9 +592,10 @@ func CheckUnaryLifecycleRole(ri rpcinfo.RPCInfo, role RPCRole) error {
 func CheckUnaryLifecycleRoleProtocol(ri rpcinfo.RPCInfo, tp transport.Protocol, role RPCRole) error {
 	cfg := ri.Config()
 	if tp == transport.TTHeaderFramed && cfg.PayloadCodec() == serviceinfo.Thrift {
-		// Fast path for the default MeshLib lifecycle protocol.
+		// Fast path for the default MeshLib lifecycle protocol. Oneway is a
+		// legal unary shape (no response) and is accepted alongside Call.
 		m := ri.Invocation().MethodInfo()
-		if m == nil || (!m.OneWay() && m.StreamingMode() == serviceinfo.StreamingNone) {
+		if m == nil || m.StreamingMode() == serviceinfo.StreamingNone {
 			return nil
 		}
 		return ErrUnaryLifecycleProtocol
@@ -603,7 +604,7 @@ func CheckUnaryLifecycleRoleProtocol(ri rpcinfo.RPCInfo, tp transport.Protocol, 
 		return err
 	}
 	m := ri.Invocation().MethodInfo()
-	if m != nil && (m.OneWay() || m.StreamingMode() != serviceinfo.StreamingNone) {
+	if m != nil && m.StreamingMode() != serviceinfo.StreamingNone {
 		return ErrUnaryLifecycleProtocol
 	}
 	return nil
@@ -612,10 +613,22 @@ func CheckUnaryLifecycleRoleProtocol(ri rpcinfo.RPCInfo, tp transport.Protocol, 
 // CheckUnaryLifecycleConfig validates the client construction-time protocol
 // surface: Thrift payload and a lifecycle-capable transport for the role.
 func CheckUnaryLifecycleConfig(payloadCodec serviceinfo.PayloadCodec, tp transport.Protocol, role RPCRole) error {
-	if payloadCodec != serviceinfo.Thrift || !unaryLifecycleTransportAllowed(tp, role) {
+	if payloadCodec == serviceinfo.Thrift {
+		if !unaryLifecycleTransportAllowed(tp, role) {
+			return ErrUnaryLifecycleProtocol
+		}
+		return nil
+	}
+	if payloadCodec == serviceinfo.Protobuf {
+		// Kitex Protobuf unary requires a framed wire (bare Framed or
+		// TTHeaderFramed); gRPC / gRPCStreaming / PurePayload / unframed
+		// TTHeader stay rejected.
+		if tp == transport.TTHeaderFramed || tp == transport.Framed {
+			return nil
+		}
 		return ErrUnaryLifecycleProtocol
 	}
-	return nil
+	return ErrUnaryLifecycleProtocol
 }
 
 func unaryLifecycleTransportAllowed(tp transport.Protocol, role RPCRole) bool {

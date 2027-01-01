@@ -65,3 +65,17 @@ func WithClientTraceController(traceCtl *rpcinfo.TraceController) ClientHandlerO
 		cp.traceCtl = traceCtl
 	}
 }
+
+// ExtractClientHandlerConfig applies opts to a zero-value handler config and
+// returns the configured header and meta frame handlers. It lets callers that
+// build an alternative client transport reuse user-supplied handlers without
+// constructing a full client transport handler.
+func ExtractClientHandlerConfig(opts ...ClientHandlerOption) (HeaderFrameWriteHandler, MetaFrameHandler) {
+	cp := new(clientTransHandler)
+	for _, opt := range opts {
+		if opt != nil {
+			opt(cp)
+		}
+	}
+	return cp.headerHandler, cp.metaHandler
+}

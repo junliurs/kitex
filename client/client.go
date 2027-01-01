@@ -154,8 +154,16 @@ func (kc *kClient) checkOptions() (err error) {
 		return errors.New("service name is required")
 	}
 	if kc.unaryLifecycle() != nil {
-		if err := remote.CheckUnaryLifecycleConfig(kc.svcInfo.PayloadCodec, kc.opt.Configs.TransportProtocol(), remote.Client); err != nil {
-			return err
+		tp := kc.opt.Configs.TransportProtocol()
+		grpcCustom := (tp&(transport.GRPC|transport.GRPCStreaming) != 0) &&
+			(kc.opt.RemoteOpt.GRPCUnaryInvoker != nil || kc.opt.RemoteOpt.GRPCStreamFactory != nil)
+		if !grpcCustom {
+			// Streaming calls use their own handler factory; unary calls purify the
+			// protocol and never carry the streaming bits.
+			tp &^= transport.TTHeaderStreaming | transport.GRPCStreaming
+			if err := remote.CheckUnaryLifecycleConfig(kc.svcInfo.PayloadCodec, tp, remote.Client); err != nil {
+				return err
+			}
 		}
 		if kc.opt.Proxy != nil || kc.opt.WarmUpOption != nil {
 			return errors.New("unary lifecycle cannot be combined with a proxy or connection warmup")
@@ -544,6 +552,47 @@ func (kc *kClient) buildInvokeChain(mw middleware) error {
 }
 
 func (kc *kClient) invokeHandleEndpoint() (endpoint.Endpoint, error) {
+	if kc.opt.RemoteOpt.GRPCUnaryInvoker != nil {
+		grpcInvoker := kc.opt.RemoteOpt.GRPCUnaryInvoker
+		streamMeta := kc.opt.RemoteOpt.StreamingMetaHandlers
+		var fallbackEp endpoint.Endpoint
+		if kc.unaryLifecycle() != nil {
+			tp := kc.opt.Configs.TransportProtocol()
+			if kc.opt.RemoteOpt.CliHandlerFactory != nil &&
+				remote.CheckUnaryLifecycleConfig(kc.svcInfo.PayloadCodec, tp, remote.Client) == nil {
+				transPipl, err := newCliTransHandler(kc.opt.RemoteOpt)
+				if err != nil {
+					return nil, err
+				}
+				fallbackEp, err = kc.unaryLifecycleEndpoint(transPipl)
+				if err != nil {
+					return nil, err
+				}
+			}
+		} else if kc.opt.RemoteOpt.CliHandlerFactory != nil {
+			transPipl, err := newCliTransHandler(kc.opt.RemoteOpt)
+			if err != nil {
+				return nil, err
+			}
+			fallbackEp = kc.defaultInvokeHandleEndpoint(transPipl)
+		}
+		return func(ctx context.Context, req, resp interface{}) (err error) {
+			ri := rpcinfo.GetRPCInfo(ctx)
+			if ri != nil && ri.Config() != nil && ri.Config().TransportProtocol()&transport.GRPC == transport.GRPC {
+				for _, sh := range streamMeta {
+					ctx, err = sh.OnConnectStream(ctx)
+					if err != nil {
+						return err
+					}
+				}
+				return grpcInvoker.InvokeGRPCUnary(ctx, ri, req, resp)
+			}
+			if fallbackEp == nil {
+				return remote.ErrUnaryLifecycleProtocol
+			}
+			return fallbackEp(ctx, req, resp)
+		}, nil
+	}
 	transPipl, err := newCliTransHandler(kc.opt.RemoteOpt)
 	if err != nil {
 		return nil, err
@@ -551,6 +600,10 @@ func (kc *kClient) invokeHandleEndpoint() (endpoint.Endpoint, error) {
 	if kc.unaryLifecycle() != nil {
 		return kc.unaryLifecycleEndpoint(transPipl)
 	}
+	return kc.defaultInvokeHandleEndpoint(transPipl), nil
+}
+
+func (kc *kClient) defaultInvokeHandleEndpoint(transPipl remote.ClientTransHandler) endpoint.Endpoint {
 	return func(ctx context.Context, req, resp interface{}) (err error) {
 		var sendMsg remote.Message
 		var recvMsg remote.Message
@@ -585,7 +638,7 @@ func (kc *kClient) invokeHandleEndpoint() (endpoint.Endpoint, error) {
 		recvMsg = remote.NewMessage(resp, ri, remote.Reply, remote.Client)
 		err = cli.Recv(ctx, ri, recvMsg)
 		return err
-	}, nil
+	}
 }
 
 // Close is not concurrency safe.

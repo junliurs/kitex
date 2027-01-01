@@ -27,8 +27,8 @@ func TestInitForMessageSelectsShared(t *testing.T) {
 	}{
 		{name: "thrift-call", codec: serviceinfo.Thrift, msgType: Call, shared: true},
 		{name: "thrift-reply", codec: serviceinfo.Thrift, msgType: Reply, shared: true},
-		{name: "protobuf-call", codec: serviceinfo.Protobuf, msgType: Call, shared: false},
-		{name: "oneway", codec: serviceinfo.Thrift, msgType: Oneway, shared: false},
+		{name: "protobuf-call", codec: serviceinfo.Protobuf, msgType: Call, shared: true},
+		{name: "oneway", codec: serviceinfo.Thrift, msgType: Oneway, shared: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			msg := NewMessageWithSharedHeaders(nil, proxylessTestRPCInfo(test.codec), test.msgType, Client, true)
@@ -41,7 +41,7 @@ func TestInitForMessageSelectsShared(t *testing.T) {
 }
 
 func TestProxylessMapMessageDecodesHeaders(t *testing.T) {
-	msg := NewMessageWithSharedHeaders(nil, proxylessTestRPCInfo(serviceinfo.Protobuf), Call, Client, true)
+	msg := NewMessageWithSharedHeaders(nil, proxylessTestRPCInfo(serviceinfo.Hessian2), Call, Client, true)
 	defer RecycleMessage(msg)
 	h := Headers(msg)
 	if h.SharedFields() {

@@ -28,3 +28,15 @@ func WithServerHeaderFrameHandler(handler HeaderFrameReadHandler) ServerHandlerO
 		sp.headerHandler = handler
 	}
 }
+
+// ExtractServerHandlerConfig applies opts to a zero-value handler config and
+// returns the configured header frame read handler.
+func ExtractServerHandlerConfig(opts ...ServerHandlerOption) HeaderFrameReadHandler {
+	sp := new(svrTransHandler)
+	for _, opt := range opts {
+		if opt != nil {
+			opt(sp)
+		}
+	}
+	return sp.headerHandler
+}

@@ -594,3 +594,59 @@ func BenchmarkLocalCaller_Call(b *testing.B) {
 		}
 	}
 }
+
+type wrappedTestServer struct {
+	server.Server
+	unwrapFn func() server.Server
+}
+
+func (w *wrappedTestServer) Unwrap() server.Server {
+	if w.unwrapFn != nil {
+		return w.unwrapFn()
+	}
+	return w.Server
+}
+
+func TestLocalCaller_WrappedServerUnwrap(t *testing.T) {
+	base := server.NewServer()
+	test.Assert(t, base.RegisterService(testservice.NewServiceInfo(), &baseHandler{}) == nil)
+
+	// Single-layer wrapper.
+	w1 := &wrappedTestServer{Server: base}
+	lc, err := server.NewLocalCaller("test-caller", w1)
+	test.Assert(t, err == nil, err)
+	args := &thrift.TestServiceEchoPingPongArgs{Req: &thrift.Request{Message: "wrap1"}}
+	res := &thrift.TestServiceEchoPingPongResult{}
+	test.Assert(t, lc.Call(context.Background(), "EchoPingPong", args, res) == nil)
+	test.Assert(t, res.GetSuccess().Message == "echo:wrap1")
+
+	// Multi-layer wrapper.
+	w2 := &wrappedTestServer{Server: w1}
+	lc2, err := server.NewLocalCaller("test-caller", w2)
+	test.Assert(t, err == nil, err)
+	res2 := &thrift.TestServiceEchoPingPongResult{}
+	test.Assert(t, lc2.Call(context.Background(), "EchoPingPong", args, res2) == nil)
+	test.Assert(t, res2.GetSuccess().Message == "echo:wrap1")
+
+	// nil Unwrap() stops safely and returns unsupported implementation error.
+	wNil := &wrappedTestServer{unwrapFn: func() server.Server { return nil }}
+	_, err = server.NewLocalCaller("test-caller", wNil)
+	test.Assert(t, err != nil)
+	test.Assert(t, strings.Contains(err.Error(), "unsupported Server implementation"), err)
+
+	// Self-referencing Unwrap() stops safely without infinite loop.
+	wSelf := &wrappedTestServer{}
+	wSelf.unwrapFn = func() server.Server { return wSelf }
+	_, err = server.NewLocalCaller("test-caller", wSelf)
+	test.Assert(t, err != nil)
+	test.Assert(t, strings.Contains(err.Error(), "unsupported Server implementation"), err)
+
+	// Two-node Unwrap() cycle stops safely at depth limit without infinite loop.
+	wA := &wrappedTestServer{}
+	wB := &wrappedTestServer{}
+	wA.unwrapFn = func() server.Server { return wB }
+	wB.unwrapFn = func() server.Server { return wA }
+	_, err = server.NewLocalCaller("test-caller", wA)
+	test.Assert(t, err != nil)
+	test.Assert(t, strings.Contains(err.Error(), "unsupported Server implementation"), err)
+}
